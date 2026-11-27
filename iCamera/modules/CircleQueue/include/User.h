@@ -12,7 +12,6 @@ private:
     DataQueue *m_queueData;
     int32_t m_s32SeqGot;
     int32_t m_s32SeqLast;
-	int32_t m_NewNodeFlag;
     DataQueue::NodeList::iterator m_itProgress;
     CQ_USER_PARAM_S m_strParam;
     // 首次取流的起始策略
@@ -24,7 +23,6 @@ public:
         m_queueData(pQueue),
         m_s32SeqGot(-1),
         m_s32SeqLast(-1),
-        m_NewNodeFlag(0),
         m_enStartPolicy(CQ_START_NEWEST),
         m_s32StartOffsetMs(0)
     {
@@ -47,9 +45,6 @@ public:
     DataQueue::NodeList::iterator Node() { return m_itProgress; };
     int32_t Seq() { return m_s32SeqLast; };
     DataQueue *Queue() { return m_queueData; };
-	
-	int32_t SetNewNodeFlag(int32_t NewNodeFlag) { m_NewNodeFlag = NewNodeFlag; return m_NewNodeFlag;};
-	int32_t GetNewNodeFlag() { return m_NewNodeFlag; };
 
     void SetStartPolicy(CQ_START_POLICY_E enPolicy, int32_t s32OffsetMs)
     {

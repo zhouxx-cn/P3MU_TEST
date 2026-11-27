@@ -229,14 +229,8 @@ int32_t DataQueue::GetNextNode(User *pUser, CQ_DATA_S &refData)
     }
     DataQueue::NodeList::iterator itNode;
     bool bFirstRead = (pUser->Seq() < 0);
-    // 强制拉取最新节点（MJPEG场景）
-    if (pUser->GetNewNodeFlag() == 1)
-    {
-        itNode = m_listQueue.end();
-        itNode--;
-    }
     // 第一次获取节点，按消费者指定的起始策略定位起始节点（录像/预录制）
-    else if (bFirstRead && (CQ_START_NEWEST != pUser->GetStartPolicy()))
+    if (bFirstRead && (CQ_START_NEWEST != pUser->GetStartPolicy()))
     {
         if (!FindStartNode(pUser, itNode))
         {

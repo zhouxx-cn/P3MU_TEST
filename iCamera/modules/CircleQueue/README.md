@@ -11,17 +11,19 @@
 | 文件 | 说明 |
 | --- | --- |
 | `include/CircleQueue.h` | 对外 C 接口、参数结构体、错误码定义 |
+| `include/CQAdapter.h` | **对外适配层头文件**：生产者/消费者对接接口（自包含，仅依赖 `stdint.h`） |
 | `include/DataQueue.h` | 内部实现：数据节点 `DataNode`、队列 `DataQueue`、帧类型枚举 |
 | `include/User.h` | 内部实现：消费者 `User` |
 | `CircleQueue.cpp` | C 接口导出层，负责加锁与句柄转换 |
 | `DataQueue.cpp` | 队列核心逻辑：写入、读取、回收、清空、统计 |
 | `User.cpp` | 消费者读写进度管理 |
+| `CQAdapter.cpp` | 对外适配层实现：队列句柄管理、生产者写入、消费者取流 |
 
 ---
 
 ## 2. 核心概念
 
-### 2.1 双队列结构
+### 2.1 内部节点链表
 
 ```
 m_listQueue    正常队列，保存当前有效的所有帧（按写入时间升序）
@@ -46,6 +48,9 @@ m_listExpired  超时队列，保存已被挤出但仍被消费者占用的节�
 ---
 
 ## 3. 生产者契约
+
+> 若通过适配层 `CQAdapter_OnAvData` 写入，下面的**帧类型归一化**与**内存归属**由适配层自动处理，
+> 调用方只需保证传入的帧类型、时间戳正确。
 
 调用方（venc/audin 回调）需保证：
 
@@ -103,10 +108,6 @@ typedef struct xrsCQ_USER_PARAM_EX_S
 | `CQ_START_LATEST_IDR` | 从缓冲区中**最近的一个 I 帧**开始顺序取流 | 普通录像 |
 | `CQ_START_IDR_BEFORE_OFFSET` | 从 `[当前时刻 - s32StartOffsetMs]` 之前的**最近一个 I 帧**开始顺序取流 | 预录制录像 |
 
-> **注意**：`s32Stream == 3`（MJPEG）时老接口会强制每次拉取最新帧。
-> `AddUserEx` 中仅当策略为 `CQ_START_NEWEST` 时才保留该行为；
-> 录像场景指定了 I 帧策略后按顺序取流，否则会漏帧。
-
 #### `CircleQueue_Clear` — 清空缓冲区
 
 结束录像时调用，快速清空且不阻塞状态机：
@@ -135,7 +136,125 @@ typedef struct xrsCQ_STATUS_S
 
 ---
 
-## 5. 错误码
+## 5. 对外适配层 CQAdapter（推荐对接方式）
+
+`include/CQAdapter.h` 是模块**对外的唯一入口**（同时同步一份到 `modules/include/CQAdapter.h`），
+屏蔽队列句柄的创建与销毁，对生产者与消费者提供成对的接口。
+
+- 模块只维护**一个**码流缓冲区（音视频混排），不做 MJPEG 通道区分（拇指相机无此需求）。
+- 内部错误码统一映射为 `CQ_ADAPTER_ERR_*`，与 `XRS_CQ_*` 解耦，调用方不必关心底层实现。
+
+### 5.1 接口一览
+
+| 分类 | 接口 | 说明 |
+| --- | --- | --- |
+| 生命周期 | `CQAdapter_Init` | 创建码流队列（容量等参数在模块内部指定） |
+| 生命周期 | `CQAdapter_DeInit` | 释放所有消费者并销毁队列 |
+| 生命周期 | `CQAdapter_IsInited` | 查询初始化状态 |
+| 生产者 | `CQAdapter_AddFrame` | 写入一帧（零拷贝，缓冲区所有权转移给适配层） |
+| 生产者 | `CQAdapter_AddFrameCopy` | 写入一帧（内部拷贝，调用方保留原缓冲区所有权） |
+| 生产者 | `CQAdapter_OnAvData` | 与 IPC 的 AV 回调签名一致，内部完成帧类型归一化与内存处理 |
+| 消费者 | `CQAdapter_AddUser` | 添加消费者（从最新一帧开始，预览场景） |
+| 消费者 | `CQAdapter_AddUserEx` | 添加消费者（可指定 I 帧起始策略 / 预录回溯时长） |
+| 消费者 | `CQAdapter_DeleteUser` | 删除消费者 |
+| 消费者 | `CQAdapter_GetData` | 取一帧 |
+| 消费者 | `CQAdapter_ReleaseData` | 释放一帧（与 `GetData` 成对调用） |
+| 工具 | `CQAdapter_IsIFrame` | 判断帧类型是否为 I 帧 |
+| 工具 | `CQAdapter_Clear` | 清空码流缓冲区 |
+| 工具 | `CQAdapter_GetStatus` | 查询缓冲区状态 |
+| 工具 | `CQAdapter_MakeTimestamp` | 秒 + 微秒 → unix 时间戳（微秒） |
+
+### 5.2 初始化
+
+`CQAdapter_Init` **不对外接收参数**，缓冲区容量、保留时长等在 `CQAdapter.cpp` 内部指定：
+
+```c
+// CQAdapter.cpp 内部参数
+const int32_t CQ_QUEUE_MAX_SIZE     = 10 * 1024 * 1024;  // 10MB，缓冲区容量
+const int32_t CQ_QUEUE_MAX_DURATION = 10;                // 秒，缓冲区最长保留时长
+// 内存模式固定为零拷贝（队列直接持有生产者的缓冲区）
+```
+
+```c
+// 系统启动
+CQAdapter_Init();
+```
+
+需要调整容量时直接改 `CQAdapter.cpp` 顶部的两个常量。
+
+### 5.3 生产者写入
+
+`CQAdapter_OnAvData` 与 IPC 的 `CircleQueueAvCallBack` 签名一致，可直接作为 venc 回调使用：
+
+```c
+int32_t CQAdapter_OnAvData(int32_t s32Channel, uint8_t *pBuf, int32_t s32BufLen,
+                           int32_t s32FrameType, int32_t s32StreamType,
+                           uint32_t dwSec, uint32_t dwUsec);
+```
+
+内部行为：
+
+1. **帧类型归一化**：`ForS1/ForS2/ForS3` 转换为基础帧类型，同时把通道号修正为 1/2/3。
+2. **内存归属**（与 IPC 保持一致）：
+   - 视频帧（SDK 动态分配的帧）直接入队，所有权转移给队列；入队失败由适配层释放。
+   - 非视频帧（音频等）内部拷贝一份入队，调用方的原缓冲区保持不变。
+   - 模块未初始化时，视频帧缓冲区由适配层释放，避免内存泄漏。
+3. **时间戳**：`dwSec * 1000000 + dwUsec`。
+
+> 需要完全控制内存归属时，直接用 `CQAdapter_AddFrame`（所有权转移）
+> 或 `CQAdapter_AddFrameCopy`（内部拷贝）。
+
+### 5.4 消费者取流
+
+```c
+CQ_ADAPTER_USER hUser = 0;
+
+// 普通录像：从最近的 I 帧开始
+CQAdapter_AddUserEx(CQ_ADAPTER_ALL_CHANNEL, STREAM_TYPE_MAIN,
+                    CQ_ADAPTER_START_LATEST_IDR, 0, &hUser);
+
+// 预录制：从 [now - 预录时长] 之前的最近 I 帧开始
+CQAdapter_AddUserEx(CQ_ADAPTER_ALL_CHANNEL, STREAM_TYPE_MAIN,
+                    CQ_ADAPTER_START_IDR_BEFORE_OFFSET, 10 * 1000, &hUser);
+
+CQ_ADAPTER_FRAME_S stFrame;
+if (CQAdapter_GetData(hUser, &stFrame) == CQ_ADAPTER_OK) {
+    // stFrame.pData 由队列持有，用完必须释放
+    CQAdapter_ReleaseData(hUser);
+}
+```
+
+`CQAdapter_GetData` 返回码：
+
+| 返回码 | 含义 |
+| --- | --- |
+| `CQ_ADAPTER_OK` | 取到一帧 |
+| `CQ_ADAPTER_ERR_NO_DATA` | 缓冲区为空 |
+| `CQ_ADAPTER_ERR_TAIL` | 已读到缓冲区结尾（暂时没有新数据） |
+| `CQ_ADAPTER_ERR_NO_IDR` | 按 I 帧策略定位失败（缓冲区内没有 I 帧） |
+
+### 5.5 对接时序
+
+```
+系统启动
+    └─ CQAdapter_Init()                       // 创建队列
+
+录像开始
+    ├─ CQAdapter_AddUserEx(policy, offset)    // 普通录像 / 预录制
+    └─ CQAdapter_GetData() + ReleaseData()   // 循环取流
+
+录像结束
+    ├─ 停止取流 → CQAdapter_DeleteUser()
+    ├─ 停止 venc 编码（必须在停止取流之后）
+    └─ CQAdapter_Clear()                      // 快速清空，不阻塞状态机
+
+系统退出
+    └─ CQAdapter_DeInit()
+```
+
+---
+
+## 6. 错误码
 
 | 错误码 | 值 | 说明 |
 | --- | --- | --- |
@@ -155,9 +274,9 @@ typedef struct xrsCQ_STATUS_S
 
 ---
 
-## 6. 典型使用流程
+## 7. 典型使用流程
 
-### 6.1 普通录像
+### 7.1 普通录像
 
 ```
 用户点击开始录像
@@ -177,7 +296,7 @@ typedef struct xrsCQ_STATUS_S
     └─ CircleQueue_Clear()  ← 快速清空，不阻塞状态机
 ```
 
-### 6.2 预录制录像
+### 7.2 预录制录像
 
 ```
 预录制开启 → venc 持续编码，缓冲区滚动保留最近 N 秒
@@ -195,20 +314,20 @@ typedef struct xrsCQ_STATUS_S
     └─ 后续同普通录像
 ```
 
-### 6.3 时序约束（重要）
+### 7.3 时序约束（重要）
 
 **在状态机停止 venc 流之前，必须先停止录像模块的接收。**
 
 否则 venc 停止后仍可能有数据在写入缓冲区，录像模块会取到不完整的一帧序列。
 
-### 6.4 SPS/PPS/VPS 处理
+### 7.4 SPS/PPS/VPS 处理
 
 SPS/PPS/VPS **随 I 帧一起入队**。因此从 I 帧起始取流时，MP4 封装无需额外处理头节点，
 首个写入 MP4 的包即为带参数集的 I 帧。
 
 ---
 
-## 7. 容量与预录时长估算
+## 8. 容量与预录时长估算
 
 缓冲区容量按码率估算：
 
@@ -231,7 +350,7 @@ SPS/PPS/VPS **随 I 帧一起入队**。因此从 I 帧起始取流时，MP4 封
 
 ---
 
-## 8. 使用约束
+## 9. 使用约束
 
 1. 消费者数量上限 `CQ_MAX_USER` = 16。
 2. `GetData` 与 `ReleaseData` 必须成对调用，未释放的节点不会被回收。
@@ -242,7 +361,8 @@ SPS/PPS/VPS **随 I 帧一起入队**。因此从 I 帧起始取流时，MP4 封
 
 ---
 
-## 9. 已知限制
+## 10. 已知限制
 
 - `CQ_HANDLE` / `CQ_USER` 为 `uint32_t`，仅适用于 32 位平台（交叉编译目标 ARM）。
 - `CircleQueue_SetLogLevel` 尚未实现，日志级别由编译期的 `CQ_LOG_LEVEL` 宏控制。
+- 消费者始终滞后生产者一个节点：队列中最后一个节点不会在本轮读出，需要下一帧入队后才被读到（IPC 原有的"倒数第二个也认为读完"逻辑，避免读端追着写端跑）。

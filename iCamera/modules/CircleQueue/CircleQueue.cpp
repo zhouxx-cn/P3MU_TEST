@@ -50,15 +50,6 @@ CQ_USER CircleQueue_AddUser(CQ_HANDLE hCircleQueue, CQ_USER_PARAM_S *pstUserPara
         return 0;
     }
     pUser->Param() = *pstUserParam;
-	//判断当新添加用户句柄 流类型为MJPEG时，修改标志，后续每次通过此句柄获取流数据时，强制获取最新的流数据
-	if(pstUserParam->s32Stream == 3)
-	{
-		pUser->SetNewNodeFlag(1);
-	}
-	else
-	{
-		pUser->SetNewNodeFlag(0);
-	}
 
     return reinterpret_cast<CQ_USER>(pUser);
 }
@@ -83,9 +74,6 @@ CQ_USER CircleQueue_AddUserEx(CQ_HANDLE hCircleQueue, CQ_USER_PARAM_EX_S *pstUse
     }
     pUser->Param() = pstUserParam->stBase;
     pUser->SetStartPolicy(pstUserParam->enStartPolicy, pstUserParam->s32StartOffsetMs);
-    // MJPEG流默认强制拉取最新节点；但指定了I帧起始策略时（录像场景）需按顺序取流，故不置该标志
-    pUser->SetNewNodeFlag((pstUserParam->stBase.s32Stream == 3 &&
-        CQ_START_NEWEST == pstUserParam->enStartPolicy) ? 1 : 0);
 
     return reinterpret_cast<CQ_USER>(pUser);
 }

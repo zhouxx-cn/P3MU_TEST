@@ -50,7 +50,7 @@ typedef struct xrsCQ_PARAM_S
     int32_t s32MaxDuration;
     //!\brief s32MaxSize	缓冲队列的最大占用内存
     int32_t s32MaxSize;
-    //!\brief s32WorkMode CQ_MODE_BYPASS-拷贝模式 CQ_MODE_COPY-无拷贝模式
+    //!\brief s32WorkMode CQ_MODE_BYPASS-无拷贝模式 CQ_MODE_COPY-拷贝模式
     CQ_MODE enMode;
 } CQ_PARAM_S;
 
@@ -121,8 +121,6 @@ typedef struct xrsCQ_DATA_S
     int32_t s32Seq;
     //!\brief 引用计数
     int32_t s32RefCount;
-	//!\brief 是否强制拉取最新节点
-    int32_t s32NewNodeFlag;
 } CQ_DATA_S;
 
 //!\brief//!\brief设置循环队列属性，创建循环队列
