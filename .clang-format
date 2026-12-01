@@ -1,0 +1,53 @@
+# .clang-format —— 项目源码格式统一配置
+# 适用：嵌入式 Linux C/C++ 项目
+# 约定：4 空格缩进 + 不限列宽 + Allman 大括号
+# 核心目标：统一 Tab/空格、去除行尾空格、清理多余空行，并尽量减少无谓的重排改动
+---
+Language: Cpp
+BasedOnStyle: LLVM
+
+# ========== 缩进：统一 4 空格，禁用 Tab ==========
+UseTab: Never                       # Tab 一律转为空格（解决 Tab/空格混用）
+IndentWidth: 4                      # 每级缩进 4 空格
+TabWidth: 4                         # Tab 按 4 空格宽度计算
+ContinuationIndentWidth: 4          # 换行续行的缩进宽度
+AccessModifierOffset: -4            # C++ public/protected/private 相对类体的缩进回退
+
+# ========== 大括号：Allman 风格，{ 单独占一行 ==========
+BreakBeforeBraces: Allman
+
+# ========== 列宽：不限制，长行不被强制折行（最小化改动） ==========
+ColumnLimit: 120
+
+# ========== 空行清理 ==========
+MaxEmptyLinesToKeep: 1                   # 连续空行最多保留 1 行
+KeepEmptyLinesAtTheStartOfBlocks: false  # 删除紧跟在 { 之后的起始空行
+
+# ========== 指针对齐：int *p 风格 ==========
+DerivePointerAlignment: false       # 不根据文件现状自动推断，强制按下面规则
+PointerAlignment: Right             # * 靠近变量名：int *p
+
+# ========== 头文件：保持原有顺序，不自动排序 ==========
+# 嵌入式代码的 #include 常存在先后依赖，自动排序可能导致编译失败
+SortIncludes: false
+IncludeBlocks: Preserve
+
+# ========== 保持代码展开，不把短语句折叠成一行（贴合现状） ==========
+AllowShortBlocksOnASingleLine: Never
+AllowShortFunctionsOnASingleLine: None
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AllowShortCaseLabelsOnASingleLine: false
+
+# ========== 注释：不自动重排，避免打乱中文注释对齐 ==========
+ReflowComments: false
+
+# ========== 其他保守约定 ==========
+SpaceBeforeParens: ControlStatements   # if/for/while 后带空格，函数调用不带空格
+IndentCaseLabels: false                # switch 的 case 与 switch 对齐（内核风格；如需缩进改 true）
+
+# ========== extern "C" 保护块：内容不缩进 ==========
+# C++ 模式下 extern "C"{} 换行大括号默认会使其内容缩进一级，显式关闭，
+# 配合 .clangd 对头文件强制 C++ 解析，保证保护块内声明保持顶格
+IndentExternBlock: NoIndent
+...

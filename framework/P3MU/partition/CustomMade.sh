@@ -117,7 +117,6 @@ rm -rf $CURRENT/app/custom/info/custominfo.ini
 rm -rf $CURRENT/app/data/config/config/customcfg.ini  
 rm -rf $CURRENT/app/device/capacity/DeviceCap.xml
 rm -rf $CURRENT/app/device/DeviceVersion.ini
-rm -rf $CURRENT/app/bin/myWatchDogProcess
 
 #拷贝一份默认PTZCap
 cp -rav $CURRENT/custom_made/${PRODUCTALIAS}/NORMAL/PTZCap.xml $CURRENT/app/device/capacity/PTZCap.xml
@@ -144,7 +143,6 @@ else
     cp -rav $CURRENT/custom_made/${PRODUCTALIAS}/env.txt $CURRENT/env.txt
 fi
 cp -rav $CURRENT/custom_made/${PRODUCTALIAS}/DeviceType.txt $CURRENT/app/device/DeviceType.txt
-cp -rav $CURRENT/custom_made/${PRODUCTALIAS}/myWatchDogProcess $CURRENT/app/bin/myWatchDogProcess
 
 rm $CURRENT/tar/config/customability.ini
 rm $CURRENT/tar/config/custominfo.ini

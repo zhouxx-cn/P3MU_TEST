@@ -128,7 +128,7 @@ if [ -e "/dev/mmcblk0p1" ]; then
         mount /dev/mmcblk0p1 $APP_RW_PATH/disk/mmcblk0p1
 
         #若存在kgd_ver_check.sh，先执行脚本。根据脚本执行返回结果决定后续处理。
-        #如果返回fail,则在此处停住，不加载xrscam， 以及myWatchDogProcess程序。
+        #如果返回fail,则在此处停住，不加载xrscam。
         #如果返回pass, 则按照原流程继续加载。
         if [ -e "/dev/tmp/app/disk/mmcblk0p1/output/kgd_ver_check.sh" ];then
             echo "[XRS] kgd_ver_check.sh exists!!!!!"
@@ -179,7 +179,6 @@ fi
 
 if [ -f $DBG_FLAG_FILE ]; then
     echo "[XRS] Into Manual Mode!"
-    /mnt/app/bin/myWatchDogProcess  stop
     telnetd -l /bin/sh
 else
     #echo "[XRS] Into Auto Mode!"
@@ -187,7 +186,5 @@ else
     /mnt/app/bin/MonitorProcess & > /dev/console
 	cd /mnt/app/bin/
     ./xrscam &
-	/mnt/app/bin/myWatchDogProcess &
-	#/mnt/app/bin/myWatchDogProcess stop
     cd -
 fi

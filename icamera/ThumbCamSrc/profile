@@ -1,0 +1,13 @@
+#产品类型(编译时需在此处选择相应产品类型)
+ifeq ($(PRODUCT_TYPE),)
+    PRODUCT_TYPE=P3MU
+endif
+
+STATIC=true#                    #静态链接
+DEBUG=false#                    #是否开启调试模式
+TYPE=Hi3516CV608#               #平台类型
+STATIC_LINK_STDC=yes#           #链接 libstc++ 静态库
+
+ifeq ($(PRODUCT_TYPE),P3MU)
+    TYPE=Hi3516CV608
+endif

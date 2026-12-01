@@ -1,0 +1,45 @@
+# clangd 配置：解决交叉编译工程下的头文件查找与误报问题
+CompileFlags:
+  # 指定编译数据库目录（. 即本文件所在的项目根目录，内含 compile_commands.json）
+  # 加载后 INet.cpp 的 -I.. 等参数生效，RNL/idvr_rnl.h、mauth.h 即可被找到
+  CompilationDatabase: .
+  Add:
+    # 用本机 target 解析系统头：交叉工具链的 ARM uClibc sysroot 无法被 clang 自动匹配，
+    # 若指定 arm target 会回退到本机 x86 glibc 头，导致 x86 专有的 regparm 在 ARM 下报非法。
+    # 业务代码的架构分支由 -D 产品宏控制，不依赖 __arm__，故用本机 target 最稳妥。
+    - --target=x86_64-linux-gnu
+    # 关闭“子对象初始化建议加大括号”这类 clang 独有的严格告警
+    - -Wno-missing-braces
+    # 兜底补充头文件搜索路径，防止个别文件未命中编译数据库时出现 file not found
+    # -I/opt/code_ruision/AIOT/OA8000/work/aiot_oa8000/iCamera/DVR_SDK
+    # -I/opt/code_ruision/AIOT/OA8000/work/aiot_oa8000/baseline/G42_V2/BASELINE_G42V2_V1.0.0_20260924_155946_GITaf56ca9/include/mauth
+  # 移除本机 clang 无需的交叉编译私有参数，并取消把告警升级为错误
+  Remove:
+    - -mcpu=*
+    - -mtune=*
+    - -mfpu=*
+    - -mfloat-abi=*
+    - -fno-builtin-memcpy
+    - -Werror
+    - -Werror=*
+Diagnostics:
+  # 关闭“头文件未被直接使用/缺失”提示：本工程头文件间接依赖多，这类提示多为误报
+  UnusedIncludes: None
+  MissingIncludes: None
+  ClangTidy:
+    # 关闭 clang-tidy 风格类检查（如 if/else 缩进告警），这类问题需改代码才能消除
+    Remove:
+      - readability-misleading-indentation
+
+---
+# 业务头文件强制按 C++ 解析：
+# C 模式下 `#ifdef __cplusplus extern "C" { #endif` 的分支未激活，格式化器仍会把
+# 分支里的孤立 `{` 当成作用域，导致保存时保护块内声明被整体加 4 空格缩进。
+# 按 C++ 解析后 extern "C" 是真实作用域，配合 .clang-format 的
+# IndentExternBlock: NoIndent，保存时保护块内代码保持顶格不变。
+If:
+  PathMatch: .*\.h
+CompileFlags:
+  Add:
+    - -x
+    - c++

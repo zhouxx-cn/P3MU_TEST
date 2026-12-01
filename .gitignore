@@ -19,12 +19,10 @@ edvr.map
 # VSCode
 .vscode/
 .trae/
-.clangd
 .cache/
 *.code-workspace
 .csearchindex
 compile_commands*.json
-.clang-format
 
 # Source Insight
 *.si4
