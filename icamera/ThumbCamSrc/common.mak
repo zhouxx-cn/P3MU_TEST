@@ -32,6 +32,10 @@ ifeq ($(STATIC_LINK_STDC),yes)
 CFLAGS += -D__STATIC_LINK_STDC__
 endif
 
+ifeq ($(SUPPORT_RTSP_DEBUG),yes)
+CFLAGS += -D__SUPPORT_RTSP_DEBUG__
+endif
+
 CFLAGS += -D__$(TYPE)__
 CFLAGS += -D__PRODUCT_$(PRODUCT_TYPE)__
 

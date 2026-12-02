@@ -25,9 +25,14 @@ INSTALL_DIR := ../../../framework/$(PRODUCT_TYPE)/partition/app/bin
 
 # ---- 头文件补充（common.mak 已含各模块目录与 baseline misc/mbase/mauth/mavi/3rd/utils）----
 INCPATH += -I../ThumbCamDemo -I../UI/ui_main -I../UI/ui_video -I../UI/ui_menu -I../UI/ui_input
-INCPATH += -I../../../baseline/$(BASELINE_INC)/misp -I../../../baseline/$(BASELINE_INC)/tools
+INCPATH += -I../../../baseline/$(BASELINE_INC)/misp 
+INCPATH += -I../../../baseline/$(BASELINE_INC)/tools
 INCPATH += -I../../../baseline/$(BASELINE_INC)/humanTrack
 INCPATH += -I../../../baseline/$(BASELINE_SDK_INCLUDE)
+ifeq ($(SUPPORT_RTSP_DEBUG),yes)
+INCPATH += -I../RtspDebug
+endif
+
 # 主程序包含大量遗留头文件，告警不作为错误
 CFLAGS += -w
 

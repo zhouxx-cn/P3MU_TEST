@@ -315,3 +315,11 @@ int InsertStringAtFirstDash(const char *str1, const char *str2, char *outstr, un
 
     return 0;
 }
+
+void print_frame_header(void *pheader)
+{
+    LPPRIVATEFRAMEHEADER header = (LPPRIVATEFRAMEHEADER)pheader;
+
+    OPEN_LOG_I("FrameNo:[%u] byLoadType:[0x%02X] ShowTime[%u] TimeSec[%lu] Chn[%u] Len[%u]\n", header->FrameNo,
+               header->FrameType, header->ShowTime, header->u32RealTimeSec, header->uReserved, header->nOverloadLen);
+}

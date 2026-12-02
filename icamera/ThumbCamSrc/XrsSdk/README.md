@@ -68,9 +68,9 @@ Xrs_Stream_RegisterSink(MyProducer, NULL);   /* 关键：把生产者注册进�
 
 ```
 主码流 2304x1296
-  VI → VPSS(Chn0) → VENC(MAIN) → 回调 → 加 XRS_FRAME_HEAD_S → 已注册的消费方
+  VI → VPSS(Chn0) → VENC(MAIN) → 回调 → 已注册的消费方
 音频 G711U
-  AI → AENC(Chn0) → 回调 → 加 XRS_FRAME_HEAD_S → 同一消费方（s32Stream 区分）
+  AI → AENC(Chn0) → 回调 → 同一消费方（s32Stream 区分）
 子码流 240x320（不编码、不进队列）
   VPSS(Chn1) → 拉模式取帧线程 → Xrs_VideoFrameCallback(NV12) → UI
 Snapshot
@@ -149,9 +149,6 @@ ini 中的参数在 `Xrs_Video_Init` / `Xrs_Audio_Init` 时读入，首次 `Star
 | `XRS_OSD` | `WatermarkEnable` / `TimeStampEnable` / `Watermark` | 0 / 1 / 空 |
 
 ## 8. 帧头
-
-`XRS_FRAME_HEAD_S`（28 字节 packed）与 `modules/REC/include/common.h` 的
-`H264DATAPACKETHEADER` 布局完全一致，录像模块可直接解析。
 
 | 字段 | 取值 |
 | --- | --- |

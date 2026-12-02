@@ -13,6 +13,7 @@
 
 #include "xrs_stream.h"
 #include "xrs_log.h"
+#include "common_pub.h"
 
 /*! 帧头起始码，录像模块据此校验 */
 #define XRS_FRAME_START_CODE (0xB7010000U)
@@ -25,9 +26,6 @@
 
 /*! ShowTime 时间基准：90KHz */
 #define XRS_SHOWTIME_FREQ (90000U)
-
-/*! 帧头长度校验：必须与 modules/REC 的 H264DATAPACKETHEADER 一致 */
-typedef char xrs_frame_head_size_check[(sizeof(XRS_FRAME_HEAD_S) == 28) ? 1 : -1];
 
 /*! 视频帧组帧静态缓冲：主码流单帧（含 IDR）远小于该值，超限则丢弃该帧 */
 #define XRS_STREAM_VIDEO_BUF_SIZE (2 * 1024 * 1024)
@@ -219,7 +217,7 @@ static int32_t PushFrame(const uint8_t *pData, int32_t s32DataLen, int32_t s32Fr
         return XRS_ERR_PARAM;
     }
 
-    int32_t s32Total = (int32_t)sizeof(XRS_FRAME_HEAD_S) + s32DataLen;
+    int32_t s32Total = (int32_t)sizeof(PRIVATEFRAMEHEADER) + s32DataLen;
 
     /* 帧头 + 负载一次性组好，再交给消费方 */
     pthread_mutex_lock(&g_stStream.mtx);
@@ -257,7 +255,7 @@ static int32_t PushFrame(const uint8_t *pData, int32_t s32DataLen, int32_t s32Fr
         return XRS_ERR_NOMEM;
     }
 
-    XRS_FRAME_HEAD_S stHead;
+    PRIVATEFRAMEHEADER stHead;
     memset(&stHead, 0, sizeof(stHead));
     stHead.DataPacketStartCode = XRS_FRAME_START_CODE;
     stHead.FrameType = (unsigned char)s32FrameType;
@@ -279,8 +277,8 @@ static int32_t PushFrame(const uint8_t *pData, int32_t s32DataLen, int32_t s32Fr
     stHead.u32RealTimeUSec = u32Usec;
     stHead.nOverloadLen = (unsigned int)s32DataLen;
 
-    memcpy(pBuf, &stHead, sizeof(XRS_FRAME_HEAD_S));
-    memcpy(pBuf + sizeof(XRS_FRAME_HEAD_S), pData, (size_t)s32DataLen);
+    memcpy(pBuf, &stHead, sizeof(PRIVATEFRAMEHEADER));
+    memcpy(pBuf + sizeof(PRIVATEFRAMEHEADER), pData, (size_t)s32DataLen);
 
     /* 回调期间持有锁：保证静态缓冲不会被另一路回调覆盖；
      * 消费方实现必须快速返回，不得在回调内反向调用 xrssdk 推送接口。 */

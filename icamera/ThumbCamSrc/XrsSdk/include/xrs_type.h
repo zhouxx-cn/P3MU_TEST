@@ -111,25 +111,6 @@ typedef enum
     XRS_STREAM_AUDIO = 1, /* 音频 */
 } XRS_STREAM_E;
 
-/**
- * @brief 音视频帧头
- *
- * 布局与 modules/REC/include/common.h 的 H264DATAPACKETHEADER 完全一致（28 字节 packed），
- * 录像模块可直接解析。
- */
-typedef struct xrsFRAME_HEAD_S
-{
-    unsigned int DataPacketStartCode; /* 固定 0xB7010000 */
-    unsigned int FrameNo;             /* 音视频各自独立编号 */
-    unsigned char FrameType;          /* 取值见 XRS_FRAME_TYPE_E */
-    unsigned char byLoadType;         /* 负载类型：H264=0x00 H265=0x04 G711A=0x01 G711U=0x02 */
-    unsigned int ShowTime;            /* 相对上一帧的时间偏差，单位 90KHz，末位或 1 */
-    unsigned long u32RealTimeSec;     /* 绝对时间戳-秒 */
-    unsigned long u32RealTimeUSec;    /* 绝对时间戳-微秒 */
-    unsigned short uReserved;         /* 保留 */
-    unsigned int nOverloadLen;        /* 负载数据长度（字节） */
-} __attribute__((packed)) XRS_FRAME_HEAD_S;
-
 #ifdef __cplusplus
 }
 #endif

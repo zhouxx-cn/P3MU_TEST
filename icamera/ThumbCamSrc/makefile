@@ -7,8 +7,14 @@
 #   make install PRODUCT_TYPE=P3MU   # 链接并安装 xrscam 到 framework 分区
 #   make clean   PRODUCT_TYPE=P3MU   # 清理各模块（不含开源库，开源库只编一次）
 
-# PUB 为公共模块和接口，放最前先编；SystemCtrl 为链接入口，放最后
+include profile
+
 MODS := PUB Param RShell CircleQueue StateMachine XrsSdk UI ThumbCamDemo
+
+# 调试用 RTSP 服务
+ifeq ($(SUPPORT_RTSP_DEBUG),yes)
+MODS += RtspDebug
+endif
 
 .PHONY: release link install clean
 

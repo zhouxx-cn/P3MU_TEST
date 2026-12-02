@@ -10,6 +10,9 @@
 #include "xrs_sdk.h"
 #include "system_ctrl.h"
 #include "param_api.h"
+#ifdef __SUPPORT_RTSP_DEBUG__
+#include "rtsp_debug.h"
+#endif
 
 static void sigstop(int signo)
 {
@@ -91,6 +94,10 @@ int main(void)
     ThumbCamDemo_Start();
 
     RShellCmdInit(); /* 初始化 RShellCmd */
+
+#ifdef __SUPPORT_RTSP_DEBUG__
+    RtspDebug_Init(); /* 启动调试 RTSP 服务（SUPPORT_RTSP_DEBUG 开启时生效） */
+#endif
 
     while (1)
     {
