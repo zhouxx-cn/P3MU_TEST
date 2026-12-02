@@ -46,7 +46,7 @@ static const VIDEO_CHIP_CONF_S g_stChipConf = {0, 0};
 #define XRS_VPSS_CHN_DEPTH (1)
 
 /*! VI 实际Sensor参数 */
-#define XRS_SRC_VI_FPS (20)
+#define XRS_SRC_VI_FPS (30)
 #define XRS_SRC_VI_WIDTH (1920)
 #define XRS_SRC_VI_HEIGHT (1080)
 
@@ -93,8 +93,7 @@ static void FillEncodeParam(const XRS_MEDIA_ENC_S *pstEnc, VENC_ENCODEPARAM_S *p
     memset(pstOut, 0, sizeof(*pstOut));
     pstOut->VPayloadType = CodecToPayload(pstEnc->s32Codec);
     pstOut->FrameRate = (UINT8)pstEnc->u32Fps;
-    pstOut->Quality = 0;
-    pstOut->BitRateType = (UINT8)BITRATE_TYPE_CBR;
+    pstOut->BitRateType = (UINT8)BITRATE_TYPE_VBR;
     pstOut->width = (UINT16)pstEnc->u32Width;
     pstOut->height = (UINT16)pstEnc->u32Height;
     pstOut->BitRate = (UINT16)pstEnc->u32Kbps;
@@ -115,8 +114,8 @@ static SINT32 _Video_Get_DataFunc(SINT32 stype, SINT32 idx, SINT8 *pHead, SINT32
 {
     if (access("/mnt/mtd/test", F_OK) == 0)
     {
-        printf("[zxx_for_test] _Video_Get_DataFunc stype: %d, idx: %d, pHead: %p, Headsize: %d, data: %p, size: %d\n",
-               stype, idx, pHead, Headsize, data, size);
+        XRS_LOG_I("stype: %d, idx: %d, pHead: %p, Headsize: %d, data: %p, size: %d\n", stype, idx, pHead, Headsize,
+                  data, size);
     }
 
     MSSTD_S *pstMsstd = (MSSTD_S *)pHead;

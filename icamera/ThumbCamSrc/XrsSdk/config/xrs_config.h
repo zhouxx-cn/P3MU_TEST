@@ -18,14 +18,14 @@ extern "C"
 /** 视频配置 */
 typedef struct xrsCONFIG_VIDEO_S
 {
-    uint32_t u32MainWidth;       /* 主码流宽 */
-    uint32_t u32MainHeight;      /* 主码流高 */
-    uint32_t u32MainFps;         /* 主码流帧率 */
-    uint32_t u32MainBitrateKbps; /* 主码流码率（kbps） */
-    uint32_t u32MainGop;         /* 主码流 GOP（帧） */
-    int32_t s32MainCodec;        /* 主码流编码格式，XRS_VIDEO_CODEC_E */
-    uint32_t u32SubWidth;        /* 子码流宽 */
-    uint32_t u32SubHeight;       /* 子码流高 */
+    uint32_t u32MainWidth;   /* 主码流宽 */
+    uint32_t u32MainHeight;  /* 主码流高 */
+    uint32_t u32MainFps;     /* 主码流帧率 */
+    uint32_t u32MainBitRate; /* 主码流码率（kbps） */
+    uint32_t u32MainGop;     /* 主码流 GOP（帧） */
+    int32_t s32MainCodec;    /* 主码流编码格式，XRS_VIDEO_CODEC_E */
+    uint32_t u32SubWidth;    /* 子码流宽 */
+    uint32_t u32SubHeight;   /* 子码流高 */
 } XRS_CONFIG_VIDEO_S;
 
 /** 音频配置 */
@@ -39,15 +39,15 @@ typedef struct xrsCONFIG_AUDIO_S
 /** 抓拍配置 */
 typedef struct xrsCONFIG_SNAPSHOT_S
 {
-    uint32_t u32JpegQuality; /* JPEG 质量（1~100） */
+    uint32_t u32JpegQlty; /* JPEG 质量（1~100） */
 } XRS_CONFIG_SNAPSHOT_S;
 
 /** OSD 配置 */
 typedef struct xrsCONFIG_OSD_S
 {
-    int32_t s32WatermarkEnable; /* 水印开关 */
-    int32_t s32TimeStampEnable; /* 时间戳开关 */
-    char szWatermark[64];       /* 水印文字 */
+    int32_t s32WatermarkEn; /* 水印开关 */
+    int32_t s32TimeStampEn; /* 时间戳开关 */
+    char szWatermark[64];   /* 水印文字 */
 } XRS_CONFIG_OSD_S;
 
 /** 全量配置 */

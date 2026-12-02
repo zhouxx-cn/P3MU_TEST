@@ -63,10 +63,10 @@
 
 #include "LogManager.h"
 
-#define XRS_LOG_E(format...) LOG_E(LOG_MODULE_MAIN, format)
-#define XRS_LOG_W(format...) LOG_W(LOG_MODULE_MAIN, format)
-#define XRS_LOG_I(format...) LOG_I(LOG_MODULE_MAIN, format)
-#define XRS_LOG_D(format...) LOG_D(LOG_MODULE_MAIN, format)
+#define XRS_LOG_E(format...) LOG_E(LOG_MODULE_XRSSDK, format)
+#define XRS_LOG_W(format...) LOG_W(LOG_MODULE_XRSSDK, format)
+#define XRS_LOG_I(format...) LOG_I(LOG_MODULE_XRSSDK, format)
+#define XRS_LOG_D(format...) LOG_D(LOG_MODULE_XRSSDK, format)
 
 #endif /* if 0 */
 

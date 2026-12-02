@@ -8,7 +8,7 @@
 #   make clean   PRODUCT_TYPE=P3MU   # 清理各模块（不含开源库，开源库只编一次）
 
 # PUB 为公共模块和接口，放最前先编；SystemCtrl 为链接入口，放最后
-MODS := PUB RShell CircleQueue StateMachine XrsSdk UI ThumbCamDemo
+MODS := PUB Param RShell CircleQueue StateMachine XrsSdk UI ThumbCamDemo
 
 .PHONY: release link install clean
 

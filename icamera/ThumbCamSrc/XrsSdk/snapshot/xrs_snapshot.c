@@ -75,7 +75,7 @@ XRS_INTERNAL int32_t Xrs_Snapshot_Init(const void *pstConfig)
     pthread_mutex_lock(&g_stSnapshot.mtx);
     if (NULL != pstCfg)
     {
-        g_stSnapshot.u32Quality = pstCfg->stSnapshot.u32JpegQuality;
+        g_stSnapshot.u32Quality = pstCfg->stSnapshot.u32JpegQlty;
     }
     g_stSnapshot.bInited = 1;
     pthread_mutex_unlock(&g_stSnapshot.mtx);

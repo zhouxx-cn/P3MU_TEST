@@ -55,26 +55,9 @@ typedef struct
     int32_t bSnapshotInit;
     int32_t bLcdInit;
     int32_t bHalInit;
-    XRS_CONFIG_S stConfig;
 } XRS_SDK_S;
 
-static XRS_SDK_S g_stSdk = {PTHREAD_MUTEX_INITIALIZER,
-                            0,
-                            0,
-                            0,
-                            0,
-                            0,
-                            0,
-                            0,
-                            0,
-                            0,
-                            0,
-                            {
-                                {0, 0, 0, 0, 0, 0, 0, 0}, /* video */
-                                {0, 0, 0},                /* audio */
-                                {0},                      /* snapshot */
-                                {0, 0, {0}}               /* osd */
-                            }};
+static XRS_SDK_S g_stSdk = {PTHREAD_MUTEX_INITIALIZER, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
 
 int32_t Xrs_Sdk_Init(void)
 {
@@ -86,7 +69,8 @@ int32_t Xrs_Sdk_Init(void)
     }
 
     /* ---------- 1. 配置 ---------- */
-    if (XRS_OK != Xrs_Config_Load(&g_stSdk.stConfig))
+    XRS_CONFIG_S stConfig;
+    if (XRS_OK != Xrs_Config_Load(&stConfig))
     {
         goto err_ret;
     }
@@ -99,7 +83,7 @@ int32_t Xrs_Sdk_Init(void)
     }
     g_stSdk.bStreamInit = 1;
 
-    /* ---------- 3. 板级硬件（IR-Cut/LED/温度/看门狗） ---------- */
+    /* ---------- 3. 板级硬件 ---------- */
     if (XRS_OK != Xrs_HalMod_Init())
     {
         goto err_stream;
@@ -107,37 +91,37 @@ int32_t Xrs_Sdk_Init(void)
     g_stSdk.bHalInit = 1;
 
     /* ---------- 4. 业务模块 ---------- */
-    if (XRS_OK != Xrs_Video_Init(&g_stSdk.stConfig))
+    if (XRS_OK != Xrs_Video_Init(&stConfig))
     {
         goto err_hal;
     }
     g_stSdk.bVideoInit = 1;
 
-    if (XRS_OK != Xrs_Audio_Init(&g_stSdk.stConfig))
+    if (XRS_OK != Xrs_Audio_Init(&stConfig))
     {
         goto err_video;
     }
     g_stSdk.bAudioInit = 1;
 
-    if (XRS_OK != Xrs_Osd_Init(&g_stSdk.stConfig))
+    if (XRS_OK != Xrs_Osd_Init(&stConfig))
     {
         goto err_audio;
     }
     g_stSdk.bOsdInit = 1;
 
-    if (XRS_OK != Xrs_ISP_Init(&g_stSdk.stConfig))
+    if (XRS_OK != Xrs_ISP_Init(&stConfig))
     {
         goto err_osd;
     }
     g_stSdk.bIspInit = 1;
 
-    if (XRS_OK != Xrs_Snapshot_Init(&g_stSdk.stConfig))
+    if (XRS_OK != Xrs_Snapshot_Init(&stConfig))
     {
         goto err_isp;
     }
     g_stSdk.bSnapshotInit = 1;
 
-    if (XRS_OK != Xrs_LCD_Init(&g_stSdk.stConfig))
+    if (XRS_OK != Xrs_LCD_Init(&stConfig))
     {
         goto err_snapshot;
     }

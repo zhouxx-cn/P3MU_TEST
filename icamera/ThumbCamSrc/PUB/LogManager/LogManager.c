@@ -27,12 +27,8 @@ typedef struct tagLogModule
 } stLogModule;
 
 const static stLogModule g_LogModuleArray[] = {
-    {LOG_MODULE_OPEN, "[OPEN]"},   {LOG_MODULE_PUB, "[PUB]"},     {LOG_MODULE_MAIN, "[MAIN]"},
-    {LOG_MODULE_AVL, "[AVL]"},     {LOG_MODULE_4G, "[4G]"},       {LOG_MODULE_NET, "[NET]"},
-    {LOG_MODULE_MPU, "[MPU]"},     {LOG_MODULE_ZWSDK, "[ZWSDK]"}, {LOG_MODULE_JSONSYS, "[JSONSYS]"},
-    {LOG_MODULE_SD, "[SD]"},       {LOG_MODULE_PTZ, "[PTZ]"},     {LOG_MODULE_AUTH, "[AUTH]"},
-    {LOG_MODULE_LIGHT, "[LIGHT]"}, {LOG_MODULE_SYS, "[SYS]"},     {LOG_MODULE_LCD, "[LCD]"},
-    {LOG_MODULE_UI, "[UI]"},
+    {LOG_MODULE_OPEN, "[OPEN]"}, {LOG_MODULE_PUB, "[PUB]"}, {LOG_MODULE_XRSSDK, "[XRS]"}, {LOG_MODULE_RECORD, "[REC]"},
+    {LOG_MODULE_SD, "[SD]"},     {LOG_MODULE_SYS, "[SYS]"}, {LOG_MODULE_UI, "[UI]"},      {LOG_MODULE_CQ, "[CQ]"},
 };
 
 static unsigned int g_log_level = DEBUG_LOG_LEVEL_INFO;
@@ -196,7 +192,7 @@ int SetLogModuleEnable(LOG_MODULE_E module, int enable)
 void DebugLog(int logLevel, unsigned int module, const char *file, int line, const char *format, ...)
 {
     // 1.模块和日志级别过滤(合并条件)
-    if (module != LOG_MODULE_OPEN && module != LOG_MODULE_PUB && module != LOG_MODULE_MAIN)
+    if (module != LOG_MODULE_OPEN && module != LOG_MODULE_PUB)
     {
         if ((g_module_status & module) != module)
         {

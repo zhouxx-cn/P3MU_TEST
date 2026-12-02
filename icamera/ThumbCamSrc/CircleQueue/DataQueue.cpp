@@ -3,45 +3,16 @@
 #include <iostream>
 #include <algorithm>
 #include <sys/time.h>
+
 #include "CircleQueue.h"
 #include "DataQueue.h"
 #include "User.h"
-#include "sys_banned.h"
+#include "LogManager.h"
 
-// 多级别日志控制
-#ifndef CQ_LOG_LEVEL
-#define CQ_LOG_LEVEL 1 // 0-关闭，1-错误，2-信息，3-调试
-#endif
-
-#if CQ_LOG_LEVEL >= 3
-#define CQ_DEBUG(fmt, ...)                                                                                             \
-    do                                                                                                                 \
-    {                                                                                                                  \
-        printf("[CQ_DEBUG][%s:%d] " fmt, __FILE__, __LINE__, ##__VA_ARGS__);                                           \
-    } while (0)
-#else
-#define CQ_DEBUG(fmt, ...)
-#endif
-
-#if CQ_LOG_LEVEL >= 2
-#define CQ_INFO(fmt, ...)                                                                                              \
-    do                                                                                                                 \
-    {                                                                                                                  \
-        printf("[CQ_INFO][%s:%d] " fmt, __FILE__, __LINE__, ##__VA_ARGS__);                                            \
-    } while (0)
-#else
-#define CQ_INFO(fmt, ...)
-#endif
-
-#if CQ_LOG_LEVEL >= 1
-#define CQ_ERR(fmt, ...)                                                                                               \
-    do                                                                                                                 \
-    {                                                                                                                  \
-        printf("[CQ_ERR][%s:%d] " fmt, __FILE__, __LINE__, ##__VA_ARGS__);                                             \
-    } while (0)
-#else
-#define CQ_ERR(fmt, ...)
-#endif
+#define CQ_ERR(format...) LOG_E(LOG_MODULE_CQ, format)
+#define CQ_WARN(format...) LOG_W(LOG_MODULE_CQ, format)
+#define CQ_INFO(format...) LOG_I(LOG_MODULE_CQ, format)
+#define CQ_DEBUG(format...) LOG_D(LOG_MODULE_CQ, format)
 
 namespace xrs_circle_queue
 {

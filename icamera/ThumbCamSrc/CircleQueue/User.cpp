@@ -1,7 +1,7 @@
 #include <iostream>
 #include "CircleQueue.h"
 #include "User.h"
-#include "sys_banned.h"
+
 namespace xrs_circle_queue
 {
 int32_t User::GetNode(int32_t s32NodeSeq, const DataQueue::NodeList::iterator &itNode)

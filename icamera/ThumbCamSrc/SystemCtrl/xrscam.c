@@ -9,12 +9,7 @@
 #include "CQAdapter.h"
 #include "xrs_sdk.h"
 #include "system_ctrl.h"
-
-/* MAIN模块日志接口 */
-#define MAIN_LOG_E(format...) LOG_E(LOG_MODULE_MAIN, format)
-#define MAIN_LOG_W(format...) LOG_W(LOG_MODULE_MAIN, format)
-#define MAIN_LOG_I(format...) LOG_I(LOG_MODULE_MAIN, format)
-#define MAIN_LOG_D(format...) LOG_D(LOG_MODULE_MAIN, format)
+#include "param_api.h"
 
 static void sigstop(int signo)
 {
@@ -78,33 +73,24 @@ static void init_signal_handler()
 
 int main(void)
 {
-    init_signal_handler();
+    init_signal_handler(); /* 初始化信号处理 */
 
-    init_log_level();
+    init_log_level(); /* 初始化日志级别 */
 
-    init_watchdog();
+    init_watchdog(); /* 初始化看门狗 */
 
-    /* 初始化 xrssdk 媒体层(VI/VPSS/VENC/AI/AENC 按需建立) */
-    if (XRS_OK != Xrs_Sdk_Init())
-    {
-        MAIN_LOG_E("Xrs_Sdk_Init failed");
-    }
-    MAIN_LOG_W("Xrs_Sdk_Init success");
+    param_init(); /* 初始化参数模块 */
 
-    /* 初始化码流循环缓冲区: xrssdk 生产者写入, 录像消费端从此取流 */
-    if (CQ_ADAPTER_OK != CQAdapter_Init())
-    {
-        MAIN_LOG_E("CQAdapter_Init failed");
-    }
-    MAIN_LOG_W("CQAdapter_Init success");
+    Xrs_Sdk_Init(); /* 初始化 xrssdk */
+
+    CQAdapter_Init(); /* 初始化码流循环缓冲区 */
 
     /* 启动拇指相机 UI demo:
-        * 从 xrssdk 子码流取 240x320 NV12(不编码) -> ui_video_refresh 推给 UI 框架
-        * -> 合成整帧 RGB565 -> LCD 送显。非阻塞, UI 线程与取帧线程均在内部自建。 */
+    * 从 xrssdk 子码流取 240x320 NV12(不编码) -> ui_video_refresh 推给 UI 框架
+    * -> 合成整帧 RGB565 -> LCD 送显。非阻塞, UI 线程与取帧线程均在内部自建。 */
     ThumbCamDemo_Start();
-    MAIN_LOG_W("ThumbCamDemo_Start success");
 
-    RShellCmdInit();
+    RShellCmdInit(); /* 初始化 RShellCmd */
 
     while (1)
     {

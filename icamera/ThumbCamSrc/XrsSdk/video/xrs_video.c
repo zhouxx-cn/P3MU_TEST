@@ -454,7 +454,7 @@ XRS_INTERNAL int32_t Xrs_Video_Init(const void *pstConfig)
         g_stVideo.u32Width = pstCfg->stVideo.u32MainWidth;
         g_stVideo.u32Height = pstCfg->stVideo.u32MainHeight;
         g_stVideo.u32Fps = pstCfg->stVideo.u32MainFps;
-        g_stVideo.u32Kbps = pstCfg->stVideo.u32MainBitrateKbps;
+        g_stVideo.u32Kbps = pstCfg->stVideo.u32MainBitRate;
         g_stVideo.u32Gop = pstCfg->stVideo.u32MainGop;
         g_stVideo.u32SubWidth = pstCfg->stVideo.u32SubWidth;
         g_stVideo.u32SubHeight = pstCfg->stVideo.u32SubHeight;

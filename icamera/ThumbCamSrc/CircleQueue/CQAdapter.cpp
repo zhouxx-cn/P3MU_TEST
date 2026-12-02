@@ -77,10 +77,7 @@ bool IsIFrameType(int32_t s32FrameType)
     switch (s32FrameType)
     {
     case PktIFrames:
-    case PktQCIFIFrames:
-    case PktSQCIFIFrames:
     case PktFourthIFrames:
-    case PktCaptureIFrames:
     case PktIFramesForS1:
     case PktQCIFIFramesForS1:
     case PktFourthIFramesForS1:

@@ -69,22 +69,14 @@ typedef enum
 
 typedef enum
 {
-    LOG_MODULE_OPEN = 0x01 << 0,    /* OPEN常开日志*/
-    LOG_MODULE_PUB = 0x01 << 1,     /* PUB公共 */
-    LOG_MODULE_MAIN = 0x01 << 2,    /* MAIN */
-    LOG_MODULE_AVL = 0x01 << 3,     /* AVL */
-    LOG_MODULE_4G = 0x01 << 4,      /* 4G */
-    LOG_MODULE_NET = 0x01 << 5,     /* NET */
-    LOG_MODULE_MPU = 0x01 << 6,     /* MPU */
-    LOG_MODULE_ZWSDK = 0x01 << 7,   /* ZWSDK */
-    LOG_MODULE_JSONSYS = 0x01 << 8, /* JSONSYS */
-    LOG_MODULE_SD = 0x01 << 9,      /* SD */
-    LOG_MODULE_PTZ = 0x01 << 10,    /* PTZ */
-    LOG_MODULE_AUTH = 0x01 << 11,   /* AUTH */
-    LOG_MODULE_LIGHT = 0x01 << 12,  /* LIGHT */
-    LOG_MODULE_SYS = 0x01 << 13,    /* SYS */
-    LOG_MODULE_LCD = 0x01 << 14,    /* LCD */
-    LOG_MODULE_UI = 0x01 << 15,     /* UI */
+    LOG_MODULE_OPEN = 0x01 << 0,   /* OPEN常开日志*/
+    LOG_MODULE_PUB = 0x01 << 1,    /* PUB公共 */
+    LOG_MODULE_XRSSDK = 0x01 << 2, /* XRSSDK */
+    LOG_MODULE_RECORD = 0x01 << 3, /* RECORD */
+    LOG_MODULE_SD = 0x01 << 4,     /* SD */
+    LOG_MODULE_SYS = 0x01 << 5,    /* SYS */
+    LOG_MODULE_UI = 0x01 << 6,     /* UI */
+    LOG_MODULE_CQ = 0x01 << 7,     /* CircleQueue */
     LOG_MODULE_ALL = 0xFFFFFFFF,
 } LOG_MODULE_E;
 

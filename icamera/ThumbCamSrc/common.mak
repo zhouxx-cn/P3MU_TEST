@@ -82,7 +82,7 @@ INCPATH += $(addprefix -I,$(OWN_DIRS))
 INCPATH+= -I.. -I../PUB -I../PUB/LogManager -I../PUB/BoradInfo \
           -I../CircleQueue -I../RShell -I../StateMachine \
           -I../XrsSdk -I../XrsSdk/include -I../ThumbCamDemo \
-          -I../UI/ui_common
+          -I../UI/ui_common -I../Param
 
 # 3) 基线公共头
 INCPATH+= $(addprefix -I../../../baseline/$(BASELINE_INC)/,misc mbase mauth mavi 3rd utils)

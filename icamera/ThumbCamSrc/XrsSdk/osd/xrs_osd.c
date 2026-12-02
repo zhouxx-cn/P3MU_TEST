@@ -317,8 +317,8 @@ XRS_INTERNAL int32_t Xrs_Osd_Init(const void *pstConfig)
 
     if (NULL != pstCfg)
     {
-        g_stOsd.bEnable = pstCfg->stOsd.s32WatermarkEnable;
-        g_stOsd.bTimeStampEnable = pstCfg->stOsd.s32TimeStampEnable;
+        g_stOsd.bEnable = pstCfg->stOsd.s32WatermarkEn;
+        g_stOsd.bTimeStampEnable = pstCfg->stOsd.s32TimeStampEn;
         snprintf(g_stOsd.szWatermark, sizeof(g_stOsd.szWatermark), "%s", pstCfg->stOsd.szWatermark);
     }
     g_stOsd.bInited = 1;

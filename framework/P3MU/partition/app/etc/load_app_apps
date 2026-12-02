@@ -183,7 +183,6 @@ if [ -f $DBG_FLAG_FILE ]; then
 else
     #echo "[XRS] Into Auto Mode!"
     #telnetd -l /bin/sh
-    /mnt/app/bin/MonitorProcess & > /dev/console
 	cd /mnt/app/bin/
     ./xrscam &
     cd -
