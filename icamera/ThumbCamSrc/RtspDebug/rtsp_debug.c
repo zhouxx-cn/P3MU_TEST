@@ -34,7 +34,7 @@ static volatile int s_s32Running = 0;         /* 拉流线程运行标志 */
 /*!
  * \brief 拉流线程：等待 CircleQueue 就绪后循环取主码流并经 RTSP 发送
  */
-static void *RtspDebug_PullThread(void *arg)
+static void *rtsp_debug_pullthread(void *arg)
 {
     int32_t s32Ret;
     CQ_ADAPTER_USER hUser = 0;
@@ -86,7 +86,7 @@ static void *RtspDebug_PullThread(void *arg)
     return NULL;
 }
 
-int RtspDebug_Init(void)
+int rtsp_debug_init(void)
 {
     if (s_s32Running)
     {
@@ -114,7 +114,7 @@ int RtspDebug_Init(void)
     rtsp_sync_video_ts(s_hSession, rtsp_get_reltime(), rtsp_get_ntptime());
 
     s_s32Running = 1;
-    if (pthread_create(&s_hThread, NULL, RtspDebug_PullThread, NULL) != 0)
+    if (pthread_create(&s_hThread, NULL, rtsp_debug_pullthread, NULL) != 0)
     {
         OPEN_LOG_E("[RTSP] create pull thread failed\n");
         s_s32Running = 0;
@@ -129,7 +129,7 @@ int RtspDebug_Init(void)
     return 0;
 }
 
-void RtspDebug_DeInit(void)
+void rtsp_debug_deinit(void)
 {
     if (!s_s32Running)
     {

@@ -9,7 +9,7 @@
  * 通过 RTSP 服务对外发送，访问地址 rtsp://<设备IP>:8554/live/0。
  *
  * 由 profile 的 SUPPORT_RTSP_DEBUG 宏控制编译（默认关闭），
- * 开启后在主程序启动流程中调用 RtspDebug_Init()。
+ * 开启后在主程序启动流程中调用 rtsp_debug_init()。
  */
 
 #ifdef __cplusplus
@@ -23,12 +23,12 @@ extern "C"
  *  @note 拉流线程内部等待 CircleQueue 就绪后自动开始取流；
  *        重复调用直接返回0
  */
-int RtspDebug_Init(void);
+int rtsp_debug_init(void);
 
 /*!
  *  @brief 停止调试 RTSP 服务：停拉流线程并释放 RTSP 资源
  */
-void RtspDebug_DeInit(void);
+void rtsp_debug_deinit(void);
 
 #ifdef __cplusplus
 }

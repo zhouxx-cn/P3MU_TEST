@@ -99,7 +99,7 @@ int main(void)
     RShellCmdInit(); /* 初始化 RShellCmd */
 
 #ifdef __SUPPORT_RTSP_DEBUG__
-    RtspDebug_Init(); /* 启动调试 RTSP 服务（SUPPORT_RTSP_DEBUG 开启时生效） */
+    rtsp_debug_init(); /* 启动调试 RTSP 服务（SUPPORT_RTSP_DEBUG 开启时生效） */
 #endif
 
     while (1)
