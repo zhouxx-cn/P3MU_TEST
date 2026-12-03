@@ -42,4 +42,7 @@
 #define UPDATEFLAG_CFG_FILE "/mnt/mtd/config/update.flag"
 #define UPDATE_CREATE_STATUS "/tmp/.update_create"
 
+/* 重启标志文件 */
+#define NEED_REBOOT_FLAG "/tmp/.NeedRebootFlag"
+
 #endif

@@ -93,7 +93,7 @@ static int system_sem_in(struct system_shareinfo_t *shareinfo)
 
     system_p(lcsemid); /* semaphore p. op */
 
-    shareinfo->shm = (system_shminfo_t *)lcshm;
+    shareinfo->shm = (struct system_shminfo_t *)lcshm;
     shareinfo->shmid = lcshmid;
     shareinfo->semid = lcsemid;
 

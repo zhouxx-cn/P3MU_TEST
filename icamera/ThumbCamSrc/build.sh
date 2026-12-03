@@ -8,7 +8,7 @@
 #
 #  源码全部位于 ThumbCamSrc 下（每个目录一个模块），构建流程：
 #    1) make release  —— 各模块编译为静态库，安装到 lib_Hi3516CV608-static/P3MU/
-#    2) make link     —— SystemCtrl 汇聚全部静态库 + 基线库，链接出 xrscam
+#    2) make link     —— 顶层 makefile 汇聚全部静态库 + 基线库，链接出 xrscam
 #    3) make install  —— xrscam 安装到 framework/P3MU/partition/app/bin/
 #
 #  参数用法（沿用旧脚本习惯）：

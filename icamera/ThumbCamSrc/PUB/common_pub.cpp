@@ -6,10 +6,11 @@
 #include <stdarg.h>
 #include <unistd.h>
 
+#include "common_pub.h"
 #include "LogManager.h"
 #include "mysystem.h"
 #include "global_macro.h" //全工程宏定义
-#include "common_pub.h"
+#include "global_filepath.h"
 
 #define MAX_LOG_LINE (64)
 #define DEV_REBOOT_LOG "/mnt/mtd/config/.RebootResult"
@@ -109,6 +110,8 @@ void RebootLinux(eRebootResult nResult)
 
     mysystem("sync");
     sleep(1);
+
+    CreateFlagFile(NEED_REBOOT_FLAG);
     mysystem("reboot -f");
 }
 
@@ -322,4 +325,9 @@ void print_frame_header(void *pheader)
 
     OPEN_LOG_I("FrameNo:[%u] byLoadType:[0x%02X] ShowTime[%u] TimeSec[%lu] Chn[%u] Len[%u]\n", header->FrameNo,
                header->FrameType, header->ShowTime, header->u32RealTimeSec, header->uReserved, header->nOverloadLen);
+}
+
+int IsProductMode(void)
+{
+    return ((access(PRODUCTTEST_FILE, F_OK) == 0) ? 1 : 0);
 }

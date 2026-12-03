@@ -78,6 +78,9 @@ typedef struct tagPrivateFrameHeader
 } __attribute__((packed)) PRIVATEFRAMEHEADER, *LPPRIVATEFRAMEHEADER;
 void print_frame_header(void *pheader);
 
+/* 是否为产测模式 */
+int IsProductMode(void);
+
 #ifdef __cplusplus
 }
 #endif

@@ -28,10 +28,6 @@ CFLAGS += -Werror=return-type
 LFLAGS += -fno-exceptions
 endif
 
-ifeq ($(STATIC_LINK_STDC),yes)
-CFLAGS += -D__STATIC_LINK_STDC__
-endif
-
 ifeq ($(SUPPORT_RTSP_DEBUG),yes)
 CFLAGS += -D__SUPPORT_RTSP_DEBUG__
 endif
@@ -83,13 +79,9 @@ OWN_DIRS=$(shell find . -maxdepth 3 -type d | grep -v '/\.' )
 INCPATH += $(addprefix -I,$(OWN_DIRS))
 
 # 2) ThumbCamSrc 跨模块公共头（PUB 为公共模块和接口所在）
-INCPATH+= -I.. -I../PUB -I../PUB/LogManager -I../PUB/BoradInfo \
-          -I../CircleQueue -I../RShell -I../StateMachine \
-          -I../XrsSdk -I../XrsSdk/include -I../ThumbCamDemo \
-          -I../UI/ui_common -I../Param -I../eventhub
-
-# 3) 基线公共头
-INCPATH+= $(addprefix -I../../../baseline/$(BASELINE_INC)/,misc mbase mauth mavi 3rd utils)
+INCPATH += -I../PUB -I../PUB/LogManager -I../PUB/BoradInfo  -I../PUB/mysystem
+INCPATH += -I../CircleQueue -I../StateMachine -I../eventhub -I../Param
+INCPATH += -I../XrsSdk -I../XrsSdk/include
 
 LIBNAME=$(notdir $(MPATH))
 
@@ -110,8 +102,12 @@ OBJECTS := $(patsubst %.cpp,%.o,$(OBJECTS))
 
 .PHONY:release debug clean test
 
-# 包含编译时生成的头文件依赖（gcc -MMD 生成与 .o 同名的 .d）
--include $(addsuffix .d,$(addprefix $(RELEASE_DIR)/,$(OBJECTS)))
+# 默认目标固定为 release：.d 依赖文件在下方被 include，其内的对象目标
+# 会参与"首个目标"竞争，不显式指定会被抢走默认目标
+.DEFAULT_GOAL := release
+
+# 包含编译时生成的头文件依赖（gcc -MMD 生成与 .o 同名的 .d，如 system_ctrl.o -> system_ctrl.d）
+-include $(addprefix $(RELEASE_DIR)/,$(OBJECTS:.o=.d))
 
 release:$(RELEASE_TARGET)
 debug:$(DEBUG_TARGET)
@@ -149,18 +145,19 @@ $(RELEASE_TARGET):$(addprefix $(RELEASE_DIR)/,$(OBJECTS)) | $(RELEASE_DIR) $(LIB
 endif
 
 # ---- 编译规则（对象目录结构镜像源码目录）----
+# 注意用 $< 只取源文件：.d 依赖生效后头文件也会成为前置，$^ 会把头文件当编译输入
 $(DEBUG_DIR)/%.o:%.c
 	@mkdir -p $(dir $@)
-	$(CC) -c $^ -o $@ $(DFLAGS) $(CCFLAGS) $(INCPATH)
+	$(CC) -c $< -o $@ $(DFLAGS) $(CCFLAGS) $(INCPATH)
 
 $(RELEASE_DIR)/%.o:%.c
 	@mkdir -p $(dir $@)
-	$(CC) -c $^ -o $@ $(RFLAGS) $(CCFLAGS) $(INCPATH)
+	$(CC) -c $< -o $@ $(RFLAGS) $(CCFLAGS) $(INCPATH)
 
 $(DEBUG_DIR)/%.o:%.cpp
 	@mkdir -p $(dir $@)
-	$(CXX) -c $^ -o $@ $(DFLAGS) $(INCPATH)
+	$(CXX) -c $< -o $@ $(DFLAGS) $(INCPATH)
 
 $(RELEASE_DIR)/%.o:%.cpp
 	@mkdir -p $(dir $@)
-	$(CXX) -c $^ -o $@ $(RFLAGS) $(INCPATH)
+	$(CXX) -c $< -o $@ $(RFLAGS) $(INCPATH)

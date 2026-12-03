@@ -1,5 +1,5 @@
 #include <semaphore.h>
-#include <sys/signal.h>
+#include <signal.h>
 #include <unistd.h>
 
 #include "RShellCmd.h"
@@ -9,8 +9,10 @@
 #include "CQAdapter.h"
 #include "xrs_sdk.h"
 #include "system_ctrl.h"
+#include "watchdog_ctrl.h"
 #include "param_api.h"
 #include "eventhub_app.h"
+#include "thumcam_hsm.h"
 #ifdef __SUPPORT_RTSP_DEBUG__
 #include "rtsp_debug.h"
 #endif
@@ -81,7 +83,7 @@ int main(void)
 
     init_log_level(); /* 初始化日志级别 */
 
-    init_watchdog(); /* 初始化看门狗 */
+    watchdog_init(); /* 初始化看门狗 */
 
     param_init(); /* 初始化参数模块 */
 
@@ -90,6 +92,8 @@ int main(void)
     Xrs_Sdk_Init(); /* 初始化 xrssdk */
 
     CQAdapter_Init(); /* 初始化码流循环缓冲区 */
+
+    ThumCam_HSM_Start(1); /* 启动状态机 */
 
     /* 启动拇指相机 UI demo:
     * 从 xrssdk 子码流取 240x320 NV12(不编码) -> ui_video_refresh 推给 UI 框架
