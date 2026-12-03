@@ -39,6 +39,7 @@ static volatile int s_tick_run = 0;
 /* ---------- tick 线程：每 5ms 调一次 lv_tick_inc(5) ---------- */
 static void *tick_thread_entry(void *arg)
 {
+    PRT_TID_NAME("ui_tick_thread_entry");
     UI_UNUSED(arg);
     struct timespec ts = {0, 5 * 1000 * 1000}; /* 5ms */
     while (s_tick_run)

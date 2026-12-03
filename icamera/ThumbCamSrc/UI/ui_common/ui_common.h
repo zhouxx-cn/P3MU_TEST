@@ -12,6 +12,7 @@
 #include <time.h>
 #include "ui_event.h"
 #include "LogManager.h"
+#include "global_macro.h"
 
 #ifdef __cplusplus
 extern "C"

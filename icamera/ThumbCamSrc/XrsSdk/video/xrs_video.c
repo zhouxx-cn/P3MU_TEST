@@ -14,6 +14,7 @@
 #include <time.h>
 
 #include "xrs_video.h"
+#include "global_macro.h"
 #include "xrs_media.h"
 #include "xrs_config.h"
 #include "xrs_stream.h"
@@ -125,7 +126,8 @@ static int32_t ApplyEncParamLocked(void)
 */
 static void *SubStreamThread(void *pArg)
 {
-    (void)pArg;
+    UNUSED(pArg);
+    PRT_TID_NAME("XrsSdk_SubStreamThread");
 
     for (;;)
     {

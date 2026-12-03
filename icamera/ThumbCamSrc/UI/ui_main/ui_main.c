@@ -178,6 +178,7 @@ static void handle_event(const ui_event_t *evt)
 /* ---------- UI 线程主循环 ---------- */
 static void *ui_thread_entry(void *arg)
 {
+    PRT_TID_NAME("ui_thread_entry");
     ui_event_t evt;
     UI_UNUSED(arg);
 

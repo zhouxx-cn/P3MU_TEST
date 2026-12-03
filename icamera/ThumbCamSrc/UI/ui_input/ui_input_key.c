@@ -49,6 +49,7 @@ void ui_input_key_inject(ui_key_code_t code, ui_key_act_t act)
 /* 扫描线程：消抖 + 边沿检测（按下/抬起各发一次） */
 static void *key_scan_entry(void *arg)
 {
+    PRT_TID_NAME("ui_key_scan_entry");
     ui_key_code_t last_stable = UI_KEY_NONE;
     ui_key_code_t last_raw = UI_KEY_NONE;
     int same_cnt = 0;

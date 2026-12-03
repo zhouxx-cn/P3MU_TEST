@@ -18,6 +18,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <stdio.h>
+#include "global_macro.h"
 #include "thumcam_hsm_internal.h"
 
 /* 定时器轮询 tick 周期（毫秒）：派发线程无事件时的最大等待时长 */
@@ -269,9 +270,9 @@ static void timer_reset_locked(void)
  * ================================================================================== */
 static void *hfsm_thread_loop(void *arg)
 {
+    UNUSED(arg);
+    PRT_TID_NAME("hfsm_thread_loop");
     hsm_event_t e;
-
-    (void)arg;
 
     /* 状态机初始化放在派发线程内完成：保证所有 ENTRY/EXIT 都在派发线程上下文，
      * 业务层的 Enter/Exit 钩子不会跨线程调用（原实现在调用者线程上做初始化）。 */

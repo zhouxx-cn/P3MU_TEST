@@ -36,12 +36,11 @@ static volatile int s_s32Running = 0;         /* 拉流线程运行标志 */
  */
 static void *rtsp_debug_pullthread(void *arg)
 {
+    UNUSED(arg);
+    PRT_TID_NAME("rtsp_debug");
     int32_t s32Ret;
     CQ_ADAPTER_USER hUser = 0;
     CQ_ADAPTER_FRAME_S stFrame;
-    UNUSED(arg);
-
-    PRT_TID();
 
     /* 等待循环缓冲区模块就绪（启动流程中本模块可能先于 CQAdapter 初始化） */
     while (s_s32Running && !CQAdapter_IsInited())
