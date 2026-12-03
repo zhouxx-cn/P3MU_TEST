@@ -9,7 +9,7 @@
 
 include profile
 
-MODS := PUB Param RShell CircleQueue StateMachine XrsSdk UI ThumbCamDemo
+MODS := PUB Param RShell CircleQueue StateMachine XrsSdk UI ThumbCamDemo eventhub
 
 # 调试用 RTSP 服务
 ifeq ($(SUPPORT_RTSP_DEBUG),yes)

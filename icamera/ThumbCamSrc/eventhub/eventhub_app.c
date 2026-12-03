@@ -1,0 +1,118 @@
+/**
+ * @file    eventhub_app.c
+ * @brief   事件路由模块对外门面实现：统一初始化入口 + 常用事件注册
+ *
+ * 全部常用事件的注册集中在本文件，业务侧只调用 eventhub_app_init() 即可，
+ * 无需关心事件清单。新增事件时：
+ *   1. 在 eventhub_events.h 中定义事件 ID；
+ *   2. 在下方的 g_event_table 中补一行 {事件 ID, 事件名}。
+ */
+
+#include <stddef.h>
+
+#include "LogManager.h"
+#include "eventhub.h"
+#include "eventhub_app.h"
+#include "eventhub_events.h"
+
+/** 待注册事件清单：{事件 ID, 事件名（仅用于日志）} */
+typedef struct
+{
+    eventhub_event_id_t event_id;
+    const char *name;
+} eventhub_event_desc_t;
+
+static const eventhub_event_desc_t g_event_table[] = {
+    /* 系统 / 电源 */
+    {EVENTHUB_EV_SYS_POWER_ON, "sys.power_on"},
+    {EVENTHUB_EV_SYS_POWER_OFF, "sys.power_off"},
+    {EVENTHUB_EV_SYS_SLEEP_ENTER, "sys.sleep_enter"},
+    {EVENTHUB_EV_SYS_SLEEP_EXIT, "sys.sleep_exit"},
+    {EVENTHUB_EV_SYS_SCREENSAVER_ENTER, "sys.screensaver_enter"},
+    {EVENTHUB_EV_SYS_SCREENSAVER_EXIT, "sys.screensaver_exit"},
+    {EVENTHUB_EV_SYS_AUTO_POWEROFF, "sys.auto_poweroff"},
+    {EVENTHUB_EV_SYS_BATTERY_LOW, "sys.battery_low"},
+    {EVENTHUB_EV_SYS_OVER_TEMP, "sys.over_temp"},
+    {EVENTHUB_EV_SYS_STATE_CHANGED, "sys.state_changed"},
+
+    /* 物理按键 */
+    {EVENTHUB_EV_KEY_PRESSED, "key.pressed"},
+    {EVENTHUB_EV_KEY_RELEASED, "key.released"},
+
+    /* 媒体 */
+    {EVENTHUB_EV_MEDIA_REC_START, "media.rec_start"},
+    {EVENTHUB_EV_MEDIA_REC_STOP, "media.rec_stop"},
+    {EVENTHUB_EV_MEDIA_REC_SEGMENT_DONE, "media.rec_segment_done"},
+    {EVENTHUB_EV_MEDIA_PHOTO_DONE, "media.photo_done"},
+    {EVENTHUB_EV_MEDIA_ERROR, "media.error"},
+    {EVENTHUB_EV_MEDIA_PLAYBACK_START, "media.playback_start"},
+    {EVENTHUB_EV_MEDIA_PLAYBACK_STOP, "media.playback_stop"},
+
+    /* 存储 */
+    {EVENTHUB_EV_SD_INSERT, "sd.insert"},
+    {EVENTHUB_EV_SD_REMOVE, "sd.remove"},
+    {EVENTHUB_EV_SD_FULL, "sd.full"},
+    {EVENTHUB_EV_SD_ERROR, "sd.error"},
+    {EVENTHUB_EV_FILE_LIST_CHANGED, "file.list_changed"},
+
+    /* 网络 / APP */
+    {EVENTHUB_EV_WIFI_CONNECTED, "wifi.connected"},
+    {EVENTHUB_EV_WIFI_DISCONNECTED, "wifi.disconnected"},
+    {EVENTHUB_EV_APP_CONNECTED, "app.connected"},
+    {EVENTHUB_EV_APP_DISCONNECTED, "app.disconnected"},
+    {EVENTHUB_EV_APP_COMMAND, "app.command"},
+
+    /* 界面 */
+    {EVENTHUB_EV_UI_REFRESH, "ui.refresh"},
+    {EVENTHUB_EV_UI_TOAST, "ui.toast"},
+
+    /* 外设 */
+    {EVENTHUB_EV_USB_INSERT, "usb.insert"},
+    {EVENTHUB_EV_USB_REMOVE, "usb.remove"},
+    {EVENTHUB_EV_USB_MODE_CHANGED, "usb.mode_changed"},
+    {EVENTHUB_EV_BATTERY_LEVEL, "device.battery_level"},
+    {EVENTHUB_EV_TEMPERATURE, "device.temperature"},
+};
+
+#define EVENTHUB_EVENT_COUNT ((int)(sizeof(g_event_table) / sizeof(g_event_table[0])))
+
+int eventhub_app_init(void)
+{
+    int ret = 0;
+    int i = 0;
+
+    ret = eventhub_init();
+    if (ret != EVENTHUB_OK)
+    {
+        EVENT_LOG_E("eventhub init failed: %d", ret);
+        return ret;
+    }
+
+    /* 事件已注册（重复调用 app_init，或上次 init 后 hub 被底层重建）时
+     * EXIST 视为成功，保证本接口幂等且可自愈 */
+    for (i = 0; i < EVENTHUB_EVENT_COUNT; i++)
+    {
+        ret = eventhub_register_event(g_event_table[i].event_id, g_event_table[i].name);
+        if ((ret != EVENTHUB_OK) && (ret != EVENTHUB_ERR_EXIST))
+        {
+            EVENT_LOG_E("register event %s failed: %d", g_event_table[i].name, ret);
+            eventhub_deinit();
+            return ret;
+        }
+    }
+
+    EVENT_LOG_I("eventhub app init ok, %d events registered", EVENTHUB_EVENT_COUNT);
+    return EVENTHUB_OK;
+}
+
+int eventhub_app_deinit(void)
+{
+    int i = 0;
+
+    for (i = 0; i < EVENTHUB_EVENT_COUNT; i++)
+    {
+        eventhub_unregister_event(g_event_table[i].event_id);
+    }
+
+    return eventhub_deinit();
+}

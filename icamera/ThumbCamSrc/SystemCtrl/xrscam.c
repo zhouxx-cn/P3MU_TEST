@@ -10,6 +10,7 @@
 #include "xrs_sdk.h"
 #include "system_ctrl.h"
 #include "param_api.h"
+#include "eventhub_app.h"
 #ifdef __SUPPORT_RTSP_DEBUG__
 #include "rtsp_debug.h"
 #endif
@@ -83,6 +84,8 @@ int main(void)
     init_watchdog(); /* 初始化看门狗 */
 
     param_init(); /* 初始化参数模块 */
+
+    eventhub_app_init(); /* 初始化事件路由模块（注册全部常用事件） */
 
     Xrs_Sdk_Init(); /* 初始化 xrssdk */
 
