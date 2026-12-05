@@ -128,6 +128,24 @@ typedef struct
 #define EVENTHUB_EV_APP_DISCONNECTED EVENTHUB_EVENT_ID(EVENTHUB_MODULE_NET, 0x0004)
 /** 收到 APP 指令（arg1 = 指令码，负载为指令参数） */
 #define EVENTHUB_EV_APP_COMMAND EVENTHUB_EVENT_ID(EVENTHUB_MODULE_NET, 0x0005)
+/** WiFi 扫描完成（arg1 = 扫描到的 AP 数量） */
+#define EVENTHUB_EV_WIFI_SCAN_DONE EVENTHUB_EVENT_ID(EVENTHUB_MODULE_NET, 0x0006)
+/** WiFi 模式变化（arg1 = net_wifi_mode_e：0 关 / 1 STA / 2 AP） */
+#define EVENTHUB_EV_WIFI_MODE_CHANGED EVENTHUB_EVENT_ID(EVENTHUB_MODULE_NET, 0x0007)
+/** WiFi AP 已启动就绪 */
+#define EVENTHUB_EV_WIFI_AP_STARTED EVENTHUB_EVENT_ID(EVENTHUB_MODULE_NET, 0x0008)
+/** WiFi AP 已停止 */
+#define EVENTHUB_EV_WIFI_AP_STOPPED EVENTHUB_EVENT_ID(EVENTHUB_MODULE_NET, 0x0009)
+/** WiFi 连接失败（arg1 = 失败原因码） */
+#define EVENTHUB_EV_WIFI_CONNECT_FAIL EVENTHUB_EVENT_ID(EVENTHUB_MODULE_NET, 0x000A)
+/** 网络 IP 变化（负载为新 IP 字符串，DHCP/静态变化均触发） */
+#define EVENTHUB_EV_NET_IP_CHANGED EVENTHUB_EVENT_ID(EVENTHUB_MODULE_NET, 0x000B)
+/** 当前网络通道类型变化（arg1 = net_type_e：0 无 / 1 WiFi / 2 有线） */
+#define EVENTHUB_EV_NET_TYPE_CHANGED EVENTHUB_EVENT_ID(EVENTHUB_MODULE_NET, 0x000C)
+/** 蓝牙状态变化（arg1 = net_bt_status_e） */
+#define EVENTHUB_EV_BT_STATE_CHANGED EVENTHUB_EVENT_ID(EVENTHUB_MODULE_NET, 0x000D)
+/** 蓝牙收到 App 配网数据（arg1 = 子命令 key_id，负载为数据） */
+#define EVENTHUB_EV_BT_RECV_DATA EVENTHUB_EVENT_ID(EVENTHUB_MODULE_NET, 0x000E)
 
 /* ============================ 界面 ============================ */
 /** 界面刷新请求（arg1 = 页面 ID） */
@@ -146,6 +164,8 @@ typedef struct
 #define EVENTHUB_EV_BATTERY_LEVEL EVENTHUB_EVENT_ID(EVENTHUB_MODULE_DEVICE, 0x0004)
 /** 温度变化（arg1 = 温度值，单位摄氏度） */
 #define EVENTHUB_EV_TEMPERATURE EVENTHUB_EVENT_ID(EVENTHUB_MODULE_DEVICE, 0x0005)
+/** 有线链路状态变化（仅产测版本使用：arg1 = 0 断开 / 1 连接） */
+#define EVENTHUB_EV_ETH_LINK_CHANGED EVENTHUB_EVENT_ID(EVENTHUB_MODULE_DEVICE, 0x0006)
 
 #ifdef __cplusplus
 }

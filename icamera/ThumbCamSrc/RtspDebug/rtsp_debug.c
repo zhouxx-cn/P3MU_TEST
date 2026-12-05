@@ -1,14 +1,7 @@
 /*!
- * \file rtsp_debug.c
- * \brief 调试用 RTSP 服务实现：从 CircleQueue 取主码流对外发送
- *
- * 对接方式（参考基线 sample_venc 的 RTSP 用法）：
- *   1. rtsp_new_demo(8554) 创建 RTSP 服务端，rtsp_new_session("/live/0") 建会话；
- *   2. rtsp_set_video 设置 H.265（codec_data 传 NULL，SPS/PPS/VPS 随 I 帧带出）；
- *   3. 拉流线程从 CircleQueue 以 CQ_ADAPTER_START_LATEST_IDR 策略取主码流，
- *      每帧经 rtsp_sever_tx_video 发送（时间戳用队列帧时间戳，unix 微秒）；
- *   4. 取流空闲时调用 rtsp_do_event 处理 RTSP 信令，保证客户端可随时接入。
- */
+* \file rtsp_debug.c
+* \brief 调试用 RTSP 服务实现：从 CircleQueue 取主码流对外发送
+*/
 
 #include <pthread.h>
 #include <stdint.h>
@@ -22,24 +15,27 @@
 #include "global_macro.h"
 #include "LogManager.h"
 
-#define RTSP_DEBUG_PORT (8554)         /* RTSP 服务端口 */
-#define RTSP_DEBUG_PATH ("/live/0")    /* RTSP 访问路径 */
-#define RTSP_DEBUG_IDLE_US (10 * 1000) /* 无新帧时的等待间隔（微秒） */
+#define RTSP_DEBUG_PORT (8554)            /* RTSP 服务端口 */
+#define RTSP_DEBUG_VIDEO_PATH ("/live/0") /* RTSP 访问路径（视频） */
+#define RTSP_DEBUG_AUDIO_PATH ("/live/1") /* RTSP 访问路径（音频） */
+#define RTSP_DEBUG_IDLE_US (10 * 1000)    /* 无新帧时的等待间隔（微秒） */
 
-static rtsp_demo_handle s_hDemo = NULL;       /* RTSP 服务端句柄 */
-static rtsp_session_handle s_hSession = NULL; /* RTSP 会话句柄 */
-static pthread_t s_hThread;                   /* 拉流线程 */
-static volatile int s_s32Running = 0;         /* 拉流线程运行标志 */
+static rtsp_demo_handle s_hDemo = NULL;            /* RTSP 服务端句柄 */
+static rtsp_session_handle s_hVideoSession = NULL; /* RTSP 会话句柄（视频） */
+static rtsp_session_handle s_hAudioSession = NULL; /* RTSP 会话句柄（音频） */
+static pthread_t s_hThread;                        /* 拉流线程 */
+static volatile int s_s32Running = 0;              /* 拉流线程运行标志 */
 
 /*!
- * \brief 拉流线程：等待 CircleQueue 就绪后循环取主码流并经 RTSP 发送
- */
+* \brief 拉流线程：等待 CircleQueue 就绪后循环取视频与音频流并经 RTSP 发送
+*/
 static void *rtsp_debug_pullthread(void *arg)
 {
     UNUSED(arg);
     PRT_TID_NAME("rtsp_debug");
     int32_t s32Ret;
-    CQ_ADAPTER_USER hUser = 0;
+    CQ_ADAPTER_USER hVideoUser = 0;
+    CQ_ADAPTER_USER hAudioUser = 0;
     CQ_ADAPTER_FRAME_S stFrame;
 
     /* 等待循环缓冲区模块就绪（启动流程中本模块可能先于 CQAdapter 初始化） */
@@ -52,27 +48,46 @@ static void *rtsp_debug_pullthread(void *arg)
         return NULL;
     }
 
-    /* 消费者：主码流，从最近的 I 帧开始取流 */
     s32Ret =
-        CQAdapter_AddUserEx(CQ_ADAPTER_ALL_CHANNEL, CQ_ADAPTER_STREAM_MAIN, CQ_ADAPTER_START_LATEST_IDR, 0, &hUser);
+        CQAdapter_AddUserEx(CQ_ADAPTER_ALL_CHANNEL, CQ_ADAPTER_STREAM_MAIN, CQ_ADAPTER_START_NEWEST, 0, &hVideoUser);
     if (s32Ret != CQ_ADAPTER_OK)
     {
-        OPEN_LOG_E("[RTSP] CQAdapter_AddUserEx failed(%d)\n", s32Ret);
+        OPEN_LOG_E("[RTSP] CQAdapter_AddUserEx video failed(%d)\n", s32Ret);
         return NULL;
     }
-    OPEN_LOG_I("[RTSP] pull stream start, url rtsp://<ip>:%d%s\n", RTSP_DEBUG_PORT, RTSP_DEBUG_PATH);
+
+    s32Ret =
+        CQAdapter_AddUserEx(CQ_ADAPTER_ALL_CHANNEL, CQ_ADAPTER_STREAM_AUDIO, CQ_ADAPTER_START_NEWEST, 0, &hAudioUser);
+    if (s32Ret != CQ_ADAPTER_OK)
+    {
+        OPEN_LOG_E("[RTSP] CQAdapter_AddUserEx audio failed(%d)\n", s32Ret);
+        return NULL;
+    }
+
+    OPEN_LOG_I("[RTSP] pull video stream start, url rtsp://<ip>:%d%s\n", RTSP_DEBUG_PORT, RTSP_DEBUG_VIDEO_PATH);
+    OPEN_LOG_I("[RTSP] pull audio stream start, url rtsp://<ip>:%d%s\n", RTSP_DEBUG_PORT, RTSP_DEBUG_AUDIO_PATH);
 
     while (s_s32Running)
     {
-        s32Ret = CQAdapter_GetData(hUser, &stFrame);
+        s32Ret = CQAdapter_GetData(hVideoUser, &stFrame);
         if (s32Ret == CQ_ADAPTER_OK)
         {
             /* 取到一帧主码流，经 RTSP 发送；帧内存由队列持有，发完即释放 */
-            rtsp_sever_tx_video(s_hDemo, s_hSession, (stFrame.pData + sizeof(PRIVATEFRAMEHEADER)),
-                                (stFrame.s32DataSize - sizeof(PRIVATEFRAMEHEADER)), (uint64_t)stFrame.s64Timestamp);
-            CQAdapter_ReleaseData(hUser);
+            rtsp_tx_video(s_hVideoSession, (stFrame.pData + sizeof(PRIVATEFRAMEHEADER)),
+                          (stFrame.s32DataSize - sizeof(PRIVATEFRAMEHEADER)), (uint64_t)stFrame.s64Timestamp);
+            CQAdapter_ReleaseData(hVideoUser);
         }
-        else
+
+        int32_t s32AudioRet = CQAdapter_GetData(hAudioUser, &stFrame);
+        if (s32AudioRet == CQ_ADAPTER_OK)
+        {
+            /* 取到一帧音频，经 RTSP 发送；帧内存由队列持有，发完即释放 */
+            rtsp_tx_audio(s_hAudioSession, (stFrame.pData + sizeof(PRIVATEFRAMEHEADER)),
+                          (stFrame.s32DataSize - sizeof(PRIVATEFRAMEHEADER)), (uint64_t)stFrame.s64Timestamp);
+            CQAdapter_ReleaseData(hAudioUser);
+        }
+
+        if (s32Ret != CQ_ADAPTER_OK && s32AudioRet != CQ_ADAPTER_OK)
         {
             /* 暂无新帧（含缓冲区无 I 帧），处理 RTSP 信令后等待 */
             rtsp_do_event(s_hDemo);
@@ -80,7 +95,9 @@ static void *rtsp_debug_pullthread(void *arg)
         }
     }
 
-    CQAdapter_DeleteUser(hUser);
+    CQAdapter_DeleteUser(hVideoUser);
+    CQAdapter_DeleteUser(hAudioUser);
+
     OPEN_LOG_I("[RTSP] pull stream stop\n");
     return NULL;
 }
@@ -99,8 +116,17 @@ int rtsp_debug_init(void)
         return -1;
     }
 
-    s_hSession = rtsp_new_session(s_hDemo, RTSP_DEBUG_PATH);
-    if (NULL == s_hSession)
+    s_hVideoSession = rtsp_new_session(s_hDemo, RTSP_DEBUG_VIDEO_PATH);
+    if (NULL == s_hVideoSession)
+    {
+        OPEN_LOG_E("[RTSP] rtsp_new_session failed\n");
+        rtsp_del_demo(s_hDemo);
+        s_hDemo = NULL;
+        return -1;
+    }
+
+    s_hAudioSession = rtsp_new_session(s_hDemo, RTSP_DEBUG_AUDIO_PATH);
+    if (NULL == s_hAudioSession)
     {
         OPEN_LOG_E("[RTSP] rtsp_new_session failed\n");
         rtsp_del_demo(s_hDemo);
@@ -109,22 +135,27 @@ int rtsp_debug_init(void)
     }
 
     /* 主码流 H.265；codec_data 传 NULL，SPS/PPS/VPS 随 I 帧从码流解析 */
-    rtsp_set_video(s_hSession, RTSP_CODEC_ID_VIDEO_H265, NULL, 0);
-    rtsp_sync_video_ts(s_hSession, rtsp_get_reltime(), rtsp_get_ntptime());
+    rtsp_set_video(s_hVideoSession, RTSP_CODEC_ID_VIDEO_H265, NULL, 0);
+    rtsp_sync_video_ts(s_hVideoSession, rtsp_get_reltime(), rtsp_get_ntptime());
+
+    /* 音频码流 G711U */
+    rtsp_set_audio(s_hAudioSession, RTSP_CODEC_ID_AUDIO_G711U, NULL, 0);
+    rtsp_sync_audio_ts(s_hAudioSession, rtsp_get_reltime(), rtsp_get_ntptime());
 
     s_s32Running = 1;
     if (pthread_create(&s_hThread, NULL, rtsp_debug_pullthread, NULL) != 0)
     {
         OPEN_LOG_E("[RTSP] create pull thread failed\n");
         s_s32Running = 0;
-        rtsp_del_session(s_hSession);
-        s_hSession = NULL;
+        rtsp_del_session(s_hVideoSession);
+        s_hVideoSession = NULL;
+        rtsp_del_session(s_hAudioSession);
+        s_hAudioSession = NULL;
         rtsp_del_demo(s_hDemo);
         s_hDemo = NULL;
         return -1;
     }
 
-    OPEN_LOG_I("[RTSP] server start, url rtsp://<ip>:%d%s\n", RTSP_DEBUG_PORT, RTSP_DEBUG_PATH);
     return 0;
 }
 
@@ -138,10 +169,15 @@ void rtsp_debug_deinit(void)
     s_s32Running = 0;
     pthread_join(s_hThread, NULL);
 
-    if (NULL != s_hSession)
+    if (NULL != s_hVideoSession)
     {
-        rtsp_del_session(s_hSession);
-        s_hSession = NULL;
+        rtsp_del_session(s_hVideoSession);
+        s_hVideoSession = NULL;
+    }
+    if (NULL != s_hAudioSession)
+    {
+        rtsp_del_session(s_hAudioSession);
+        s_hAudioSession = NULL;
     }
     if (NULL != s_hDemo)
     {

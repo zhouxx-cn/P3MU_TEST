@@ -6,8 +6,13 @@ endif
 STATIC=true#                    #静态链接
 DEBUG=false#                    #是否开启调试模式
 TYPE=Hi3516CV608#               #平台类型
-SUPPORT_RTSP_DEBUG=yes#         #RTSP拉流服务，调试用
+
+SUPPORT_RTSP_DEBUG=no#          #RTSP拉流服务，调试用
+SUPPORT_AIC_BLUETOOTH=no#       #AIC8800D80 蓝牙
+SUPPORT_ETH_WIRED=no#           #支持有线网口
 
 ifeq ($(PRODUCT_TYPE),P3MU)
     TYPE=Hi3516CV608
+    SUPPORT_RTSP_DEBUG=yes
+    SUPPORT_AIC_BLUETOOTH=yes
 endif

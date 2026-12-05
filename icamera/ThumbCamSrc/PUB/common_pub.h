@@ -62,19 +62,18 @@ int IsStringInCommand(const char *command, const char *string);
 *******************************************************************-*/
 int InsertStringAtFirstDash(const char *str1, const char *str2, char *outstr, unsigned int outstrlen);
 
-/* 输出私有帧头信息 */
 /* 私有帧头信息 */
 typedef struct tagPrivateFrameHeader
 {
     unsigned int DataPacketStartCode; // 固定为0xB7010000
     unsigned int FrameNo;             // 媒体数据包的序号(音视频独立编号)
-    unsigned char FrameType;
-    unsigned char byLoadType; // 媒体数据包的信息,具体含义依赖于帧类型(H264:0x00,H265:        0x04,MJPEG:0x05)
-    unsigned int ShowTime;    // 表示媒体数据包相对于上一帧的偏差时间(频率90Khz)
-    unsigned long u32RealTimeSec;
-    unsigned long u32RealTimeUSec;
-    unsigned short uReserved;
-    unsigned int nOverloadLen; // 表示媒体数据包的数据长度
+    unsigned char FrameType;          // 帧类型(0x01: 视频I帧, 0x02: 视频P帧, 0x08:音频帧)
+    unsigned char byLoadType;         // 负载类型(0x00: H264, 0x01: G711A, 0x02: G711U, 0x04: H265, 0x05: MJPEG)
+    unsigned int ShowTime;            // 表示媒体数据包相对于上一帧的偏差时间(频率90Khz)
+    unsigned long u32RealTimeSec;     // 表示媒体数据包的绝对时间(单位:秒)
+    unsigned long u32RealTimeUSec;    // 表示媒体数据包的绝对时间(单位:微秒)
+    unsigned short uReserved;         // 保留字段
+    unsigned int nOverloadLen;        // 表示媒体数据包的数据长度
 } __attribute__((packed)) PRIVATEFRAMEHEADER, *LPPRIVATEFRAMEHEADER;
 void print_frame_header(void *pheader);
 

@@ -16,6 +16,7 @@ ThumbCam（拇指相机）软件的配置管理模块，以纯 C 重写，用于
 - 配置升级合并（支持 flag 文件标记“需更新项”）
 - 只读保护：保护文件中列出的 key 不允许被 `cfg_set_value_*` 覆盖（出厂参数锁定）
 - 掉电安全落盘：先写 `.tmp` 再原子 `rename`，原文件保留为 `-bak`
+- 首尾校验段（`[system]`/`dvr=idvr9000`、`[end]`/`dvr=idvr9000`）加载强校验 + 落盘自动维护（同 PAR 强校验语义）
 
 ## 2. 文件
 
@@ -140,7 +141,7 @@ cfg_release_instance(cfg);
 | `cfg_print(h)` | 打印内存配置（调试） |
 
 ### 错误码
-`CFG_OK` / `CFG_ERR_PARAM` / `CFG_ERR_ALLOC` / `CFG_ERR_NOT_LOADED` / `CFG_ERR_FILE_NOT_EXIST` / `CFG_ERR_OPEN_FILE` / `CFG_ERR_WRITE_FILE` / `CFG_ERR_INVALID_FORMAT` / `CFG_ERR_EMPTY_FILE` / `CFG_ERR_READONLY`
+`CFG_OK` / `CFG_ERR_PARAM` / `CFG_ERR_ALLOC` / `CFG_ERR_NOT_LOADED` / `CFG_ERR_FILE_NOT_EXIST` / `CFG_ERR_OPEN_FILE` / `CFG_ERR_WRITE_FILE` / `CFG_ERR_INVALID_FORMAT` / `CFG_ERR_EMPTY_FILE` / `CFG_ERR_READONLY` / `CFG_ERR_INVALID_MARK`
 
 ## 7. 命名规范（蛇形命名法）
 
@@ -162,6 +163,10 @@ cfg_release_instance(cfg);
   - 段名、键名 ≤ 47 字节
   - 键值 ≤ 254 字节
   - 单行 ≤ 320 字节
+- **首尾校验段（强校验）**：首个段必须是 `[system]` 且含 `dvr=idvr9000`，最后一个段必须是 `[end]` 且含 `dvr=idvr9000`
+  - 加载时校验段缺失/不匹配返回 `CFG_ERR_INVALID_MARK`（识别掉电截断的坏文件），空文件除外（`CFG_ERR_EMPTY_FILE`，句柄仍可用）
+  - 落盘时两个校验段固定在文件最前/最后并自动补齐，新增段不会排到 `[end]` 之后破坏尾标记
+  - 校验段保留键 `[system]/dvr`、`[end]/dvr` 禁止写为 `idvr9000` 以外的值（`cfg_set_value_*` 返回 `CFG_ERR_INVALID_MARK`）
 
 ## 9. 两种保存模式
 
@@ -186,7 +191,7 @@ cfg_release_instance(cfg);
 | 语言 | C++ 类、单例 | 纯 C 不透明句柄 |
 | 依赖 | idvr / RNL / Authority | 仅 pthread + LogManager |
 | 后台落盘线程 | 有 | 无（应用层择机 `cfg_check_if_need_save_file`） |
-| 首尾 `[system]/dvr=idvr9000` 校验段 | 强校验 | 不校验 |
+| 首尾 `[system]/dvr=idvr9000` 校验段 | 强校验 | 强校验（加载校验 + 落盘自动补齐固定） |
 | 只读保护文件路径 | 编译期宏 `CUSTOM_READONLY_CONFIG_FILE` | 运行时 `cfg_set_read_only_cfg_file` 设置 |
 | `cfg_get_value_*` 缺失项 | 自动补项并回写 | 只返回默认值，不回写 |
 | 落盘 | 直接覆盖写原文件 | 先写 `.tmp` 再原子 `rename`，掉电安全 |
@@ -201,3 +206,4 @@ cfg_release_instance(cfg);
 4. **原子落盘误报失败**：`rename` 重试计数 off-by-one，极端情况下成功却报 `CFG_ERR_WRITE_FILE`；改为显式成功标记。
 5. **跨架构数值判断**：`cfg_get_value_int` 依赖 32 位 `long` 的溢出判断，在 64 位上会静默截断；改为显式按 `int` 范围判定，超范围返回默认值。
 6. **只读加载名不符实**：`cfg_load_file_ro` 原本只是“不创建”，加载后仍可写回，与 `_ro` 命名矛盾；改为真只读——只读句柄的 `cfg_save_file*`/`cfg_resume_def_cfg`/`cfg_update_cfg` 返回 `CFG_ERR_READONLY`，保护 `Edvr.default` 等参考文件不被误写（内存改值、另存仍允许）。门面 `param_load_chain` 相应改为 `access` 探测现网后读写加载。
+7. **首尾校验段不校验、落盘被破坏**：原实现加载时不校验 `[system]/dvr=idvr9000`、`[end]/dvr=idvr9000` 完整性标记，掉电截断的坏文件被当正常配置使用；且新增段落盘时排在 `[end]` 之后破坏尾标记，导致 `checkConfigFile.sh` 判定文件不完整而回滚配置。现加载强校验首尾校验段（失败返回 `CFG_ERR_INVALID_MARK`，`param_load_chain` 自动回退 `-bak` → `Edvr.default`），落盘时校验段固定在首/尾并自动补齐，校验段保留键禁止改写。

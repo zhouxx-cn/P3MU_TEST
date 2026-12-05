@@ -460,9 +460,7 @@ make clean   PRODUCT_TYPE=P3MU
    业务多线程投递一律走 `ThumCam_HSM_PostEvent()`；
 2. `HSM_ASSERT` 已从原版 `while(1)` 死循环改为日志输出；如需接入
    DVR_SDK 日志模块，可在编译选项覆盖该宏；
-3. 模块日志统一走 `THUMCAM_HSM_LOG` 宏（默认输出 stderr），接入 DVR_SDK
-   日志同样在编译选项覆盖该宏即可：
-   `-DTHUMCAM_HSM_LOG(fmt,...) do{ my_log(fmt, ##__VA_ARGS__); }while(0)`；
+3. 模块日志统一走 `HSM_ERR`、`HSM_WARN`、`HSM_INFO`、`HSM_DBG` 等宏
 4. 屏保/休眠/自动关机超时事件由派发线程每轮循环轮询产生（200ms tick），
    **按"截止时刻"周期性重投**：到点投递一次，若被当前状态拒绝（如录像态
    拒绝休眠），下一个周期会自动重新武装，不会出现"定时器被拒绝一次后永久

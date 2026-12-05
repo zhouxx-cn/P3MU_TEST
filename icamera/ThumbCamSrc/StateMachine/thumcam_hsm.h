@@ -24,18 +24,19 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <pthread.h>
+
 #include "hsm.h"
+#include "LogManager.h"
 
 #ifdef __cplusplus
 extern "C"
 {
 #endif
 
-/* 模块日志宏：默认输出到 stderr，业务侧可在编译选项中覆盖以接入 DVR_SDK 日志。
- * 例如：-DTHUMCAM_HSM_LOG(fmt,...) do{ my_log(fmt, ##__VA_ARGS__); }while(0) */
-#ifndef THUMCAM_HSM_LOG
-#define THUMCAM_HSM_LOG(fmt, ...) fprintf(stderr, "[HSM] " fmt "\n", ##__VA_ARGS__)
-#endif
+#define HSM_ERR(format...) LOG_E(LOG_MODULE_HSM, format)
+#define HSM_WARN(format...) LOG_W(LOG_MODULE_HSM, format)
+#define HSM_INFO(format...) LOG_I(LOG_MODULE_HSM, format)
+#define HSM_DBG(format...) LOG_D(LOG_MODULE_HSM, format)
 
 /* ==================================================================================
  * 消息 ID 定义（用户自定义信号，必须大于 HSM_DEF_SIG）
@@ -83,6 +84,13 @@ typedef enum
     MSG_REC_SEGMENT_DONE,  /* 分段录像：当前段写完 */
     MSG_REC_STOP,          /* 录像停止指令（业务层备用入口，等价录像键） */
     MSG_PRODUCT_TEST_EXIT, /* 产测退出指令 */
+
+    /* ---- 网络事件 ---- */
+    MSG_WIFI_CONNECTED,    /* WiFi 已连接（param = ssid 指针） */
+    MSG_WIFI_DISCONNECTED, /* WiFi 已断开 */
+    MSG_WIFI_MODE_CHANGED, /* WiFi 模式变化（param = 模式值） */
+    MSG_NET_TYPE_CHANGED,  /* 网络通道变化（param = net_type_e 值） */
+    MSG_ETH_LINK_CHANGED,  /* 有线链路变化（param = 0 断 / 1 通，仅产测） */
 } thumcam_msg_e;
 
 /* USB 工作模式（MSG_USB_MODE_SELECT 的 param 使用） */

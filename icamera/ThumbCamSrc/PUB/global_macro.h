@@ -190,8 +190,8 @@ static inline int IsDirEmpty(const char *dir)
 }
 #endif
 
-#ifndef CreateFlagFile
-static inline int CreateFlagFile(const char *path)
+#ifndef CreateFile
+static inline int CreateFile(const char *path)
 {
     if (NULL == path)
     {

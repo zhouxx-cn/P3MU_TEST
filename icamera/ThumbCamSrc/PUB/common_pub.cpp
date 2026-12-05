@@ -111,7 +111,7 @@ void RebootLinux(eRebootResult nResult)
     mysystem("sync");
     sleep(1);
 
-    CreateFlagFile(NEED_REBOOT_FLAG);
+    CreateFile(NEED_REBOOT_FLAG);
     mysystem("reboot -f");
 }
 

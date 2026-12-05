@@ -17,7 +17,9 @@
  *   - 无后台保存线程：cfg_save_file 由「立即落盘/标脏」两种模式组成，
  *     标脏模式由应用层适时调用 cfg_check_if_need_save_file 统一落盘
  *   - GetValue 对缺失项只返回默认值，不自动回写文件
- *   - 不做 [system]/dvr=xxx 首尾校验段的强校验
+ *   - 首尾校验段（[system]/dvr=idvr9000、[end]/dvr=idvr9000）与 PAR 一致强校验：
+ *     加载时校验段缺失/不匹配返回 CFG_ERR_INVALID_MARK（识别掉电截断），
+ *     落盘时校验段固定在文件首/尾并自动补齐
  *   - 只读保护文件路径通过 cfg_set_read_only_cfg_file 运行时设置，非编译期宏
  *
  * ini 语法约定：
@@ -50,7 +52,8 @@ typedef enum
     CFG_ERR_WRITE_FILE,     /*!< 文件写入失败 */
     CFG_ERR_INVALID_FORMAT, /*!< ini 格式非法 */
     CFG_ERR_EMPTY_FILE,     /*!< 空文件（句柄已可用，内容为空） */
-    CFG_ERR_READONLY        /*!< 句柄为只读加载（cfg_load_file_ro），禁止写回源文件 */
+    CFG_ERR_READONLY,       /*!< 句柄为只读加载（cfg_load_file_ro），禁止写回源文件 */
+    CFG_ERR_INVALID_MARK    /*!< 首尾校验段缺失或不匹配（[system]/dvr=idvr9000、[end]/dvr=idvr9000），文件视为不完整 */
 } CFG_ERROR_E;
 
 /*! ini 行/名称长度限制 */
@@ -88,14 +91,16 @@ void cfg_release_instance(cfg_handle_t *handle);
  * @brief  加载 ini 配置文件并绑定到实例（读写方式）
  * @param  handle  实例句柄
  * @param  file_name 配置文件路径（含文件名）
- * @return CFG_OK 成功；CFG_ERR_EMPTY_FILE 文件为空（已创建并绑定，可继续使用）；其他为错误码
+ * @return CFG_OK 成功；CFG_ERR_EMPTY_FILE 文件为空（已创建并绑定，可继续使用）；
+ *         CFG_ERR_INVALID_MARK 首尾校验段缺失或不匹配（内容已丢弃，不绑定）；其他为错误码
  * @note   文件不存在时会创建空文件；加载后句柄可写，可通过 cfg_save_file* 写回
  */
 int cfg_load_file(cfg_handle_t *handle, const char *file_name);
 
 /**
  * @brief  以只读方式加载 ini 配置文件并绑定到实例
- * @return CFG_OK 成功；CFG_ERR_EMPTY_FILE 文件为空；其他为错误码
+ * @return CFG_OK 成功；CFG_ERR_EMPTY_FILE 文件为空；CFG_ERR_INVALID_MARK 首尾校验段
+ *         缺失或不匹配；其他为错误码
  * @note   与 cfg_load_file 的两点区别：
  *         1) 文件不存在时不创建，直接返回 CFG_ERR_FILE_NOT_EXIST；
  *         2) 加载后句柄标记为只读——cfg_save_file / cfg_save_file_real 对其返回
@@ -144,7 +149,9 @@ long long cfg_get_value_long(cfg_handle_t *handle, const char *section, const ch
 /**
  * @brief  设置字符串型参数（内存生效，需调用保存接口落盘）
  * @return CFG_OK 成功，其他为错误码
- * @note   若 key 在只读保护配置中，则本操作被忽略并返回 CFG_OK（同 PAR 行为）
+ * @note   若 key 在只读保护配置中，则本操作被忽略并返回 CFG_OK（同 PAR 行为）；
+ *         校验段保留键 [system]/dvr、[end]/dvr 禁止改为 idvr9000 以外的值，
+ *         否则返回 CFG_ERR_INVALID_MARK（校验段由落盘逻辑固定维护）
  */
 int cfg_set_value_str(cfg_handle_t *handle, const char *section, const char *key, const char *value);
 
@@ -176,7 +183,9 @@ int cfg_save_file(cfg_handle_t *handle);
  * @param  not_need_save_bak 1=不产生 -bak 备份，0=先备份原文件再写入
  * @return CFG_OK 成功；CFG_ERR_READONLY 只读加载的句柄；其他为错误码
  * @note   落盘策略：先写 <file>.tmp 临时文件再原子 rename，成功后原文件
- *         内容保留在 <file>-bak，避免写一半断电导致配置丢失
+ *         内容保留在 <file>-bak，避免写一半断电导致配置丢失。
+ *         落盘时首尾校验段（[system]/dvr=idvr9000、[end]/dvr=idvr9000）固定
+ *         在文件最前/最后并自动补齐，保证写出的文件始终完整可校验
  */
 int cfg_save_file_real(cfg_handle_t *handle, int not_need_save_bak);
 

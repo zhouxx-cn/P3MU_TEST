@@ -80,7 +80,7 @@ INCPATH += $(addprefix -I,$(OWN_DIRS))
 
 # 2) ThumbCamSrc 跨模块公共头（PUB 为公共模块和接口所在）
 INCPATH += -I../PUB -I../PUB/LogManager -I../PUB/BoradInfo  -I../PUB/mysystem
-INCPATH += -I../CircleQueue -I../StateMachine -I../eventhub -I../Param
+INCPATH += -I../CircleQueue -I../StateMachine -I../eventhub -I../Param -I../NET
 INCPATH += -I../XrsSdk -I../XrsSdk/include
 
 LIBNAME=$(notdir $(MPATH))

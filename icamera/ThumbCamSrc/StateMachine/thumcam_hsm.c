@@ -20,6 +20,8 @@
 #include <stdio.h>
 #include "global_macro.h"
 #include "thumcam_hsm_internal.h"
+#include "hsm_event.h"
+#include "thumcam_hsm.h"
 
 /* 定时器轮询 tick 周期（毫秒）：派发线程无事件时的最大等待时长 */
 #define HFSM_TICK_MS 200
@@ -102,7 +104,7 @@ static void notify_state_change(const hsm_t *before, const hsm_t *after)
         return; /* 状态未变化不通知 */
     }
 
-    THUMCAM_HSM_LOG("state: %s -> %s", before ? before->name : "NULL", after ? after->name : "NULL");
+    HSM_WARN("state: %s -> %s", before ? before->name : "NULL", after ? after->name : "NULL");
 
     pthread_mutex_lock(&g_hfsm.state_lock);
     cb = g_hfsm.user_cb;
@@ -159,7 +161,7 @@ static int queue_push_locked(int sig, void *param)
     }
     if (g_hfsm.q_count >= HFSM_QUEUE_DEPTH)
     {
-        THUMCAM_HSM_LOG("[WARN] queue full, drop msg %d", sig);
+        HSM_ERR("queue full, drop msg %d", sig);
         return -1; /* 队列满，丢弃 */
     }
     g_hfsm.queue[g_hfsm.q_tail].sig = sig;
@@ -351,12 +353,18 @@ int ThumCam_HSM_Start(int product_test)
     }
     g_hfsm.started = true;
     pthread_mutex_unlock(&g_hfsm.q_lock);
+
+    /* HSM 自管理：状态机就绪后创建事件订阅者（须在 eventhub_app_init 之后） */
+    hsm_event_init();
     return 0;
 }
 
 void ThumCam_HSM_Stop(void)
 {
     pthread_t tid;
+
+    /* HSM 自管理：先注销事件订阅，停止喂事件，再停派发线程 */
+    hsm_event_uninit();
 
     pthread_mutex_lock(&g_hfsm.q_lock);
     if (!g_hfsm.started)

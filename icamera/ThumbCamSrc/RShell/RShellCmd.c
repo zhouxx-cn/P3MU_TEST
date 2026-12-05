@@ -24,6 +24,7 @@
 #include "mysystem.h"
 #include "LogManager.h"
 #include "global_macro.h"
+#include "net_api.h"
 
 typedef void (*SHELL_CMD_FUNC)(int argc, char *argv[]);
 
@@ -141,10 +142,61 @@ void shell_cmd_circle_info(int argc, char *argv[])
     }
 }
 
-const ShellCmdTblInfo sShellCmdTbl[] = {{"log_enable", shell_set_log_enable},
-                                        {"log_level", shell_set_log_level},
-                                        {"log_module", shell_set_log_module},
-                                        {"circleinfo", shell_cmd_circle_info}};
+void shell_cmd_netinfo(int argc, char *argv[])
+{
+    (void)argc;
+    (void)argv;
+    net_debug_dump(); /* 网络调试信息经日志输出 */
+}
+
+void shell_cmd_apswitch(int argc, char *argv[])
+{
+    if (argc < 1)
+    {
+        /* 打印当前的日志级别 */
+        OPEN_LOG_E("cur ap switch:%d\n", net_get_ap_switch());
+        OPEN_LOG_E("Usage: apswitch switch(0~1) \n");
+        return;
+    }
+
+    int switch_val = atoi(argv[0]);
+    if ((switch_val < 0) || (switch_val > 1))
+    {
+        OPEN_LOG_E("Usage: apswitch switch(0~1) \n");
+        return;
+    }
+
+    net_set_ap_switch(switch_val);
+    OPEN_LOG_I("shell_cmd_apswitch to %d\n", switch_val);
+}
+
+void shell_cmd_blswitch(int argc, char *argv[])
+{
+    if (argc < 1)
+    {
+        /* 打印当前的日志级别 */
+        OPEN_LOG_E("cur bl switch:%d\n", net_bt_is_open());
+        OPEN_LOG_E("Usage: blswitch switch(0~1) \n");
+        return;
+    }
+
+    int switch_val = atoi(argv[0]);
+    if (switch_val)
+    {
+        net_bt_start(NET_BT_MODE_GENERAL);
+    }
+    else
+    {
+        net_bt_stop();
+    }
+
+    OPEN_LOG_I("shell_cmd_blswitch to %d\n", switch_val);
+}
+
+const ShellCmdTblInfo sShellCmdTbl[] = {{"log_enable", shell_set_log_enable}, {"log_level", shell_set_log_level},
+                                        {"log_module", shell_set_log_module}, {"circleinfo", shell_cmd_circle_info},
+                                        {"netinfo", shell_cmd_netinfo},       {"apswitch", shell_cmd_apswitch},
+                                        {"blswitch", shell_cmd_blswitch}};
 
 void createShellCmdSymLink(void)
 {

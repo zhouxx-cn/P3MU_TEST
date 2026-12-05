@@ -112,7 +112,7 @@ static void FillEncodeParam(const XRS_MEDIA_ENC_S *pstEnc, VENC_ENCODEPARAM_S *p
 
 static SINT32 _Video_Get_DataFunc(SINT32 stype, SINT32 idx, SINT8 *pHead, SINT32 Headsize, char *data, SINT32 size)
 {
-    if (access("/mnt/mtd/test", F_OK) == 0)
+    if (access("/mnt/mtd/testvstream", F_OK) == 0)
     {
         XRS_LOG_I("stype: %d, idx: %d, pHead: %p, Headsize: %d, data: %p, size: %d\n", stype, idx, pHead, Headsize,
                   data, size);

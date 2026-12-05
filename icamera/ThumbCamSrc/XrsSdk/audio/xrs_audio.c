@@ -29,7 +29,7 @@
 #define XRS_AENC_CHN (0)
 
 /*! AENC 模块最大通道数 */
-#define XRS_AENC_MAX_CHN (2)
+#define XRS_AENC_MAX_CHN (1)
 
 /*! 音频每帧采样点数（8KHz 下 320 点 = 40ms） */
 #define XRS_AUDIO_SAMPLES_PER_FRM (320)
@@ -96,14 +96,15 @@ static void GetTimeStamp(uint32_t *pu32Sec, uint32_t *pu32Usec)
     */
 static SINT32 AudioDataCallback(SINT32 stype, SINT32 idx, SINT8 *pHead, SINT32 Headsize, SINT8 *data, SINT32 size)
 {
-    (void)stype;
-    (void)idx;
-    (void)pHead;
-    (void)Headsize;
-
     if ((NULL == data) || (size <= 0))
     {
         return 0;
+    }
+
+    if (access("/mnt/mtd/testastream", F_OK) == 0)
+    {
+        XRS_LOG_I("stype: %d, idx: %d, pHead: %p, Headsize: %d, data: %p, size: %d\n", stype, idx, pHead, Headsize,
+                  data, size);
     }
 
     uint32_t u32Sec = 0;
@@ -467,6 +468,8 @@ XRS_INTERNAL int32_t Xrs_Audio_Init(const void *pstConfig)
     g_stAudio.bInited = 1;
     pthread_mutex_unlock(&g_stAudio.mtx);
 
+    /* 初始化后立即启动音频编码 */
+    Xrs_Audio_Start();
     return XRS_OK;
 }
 

@@ -30,6 +30,7 @@ const static stLogModule g_LogModuleArray[] = {
     {LOG_MODULE_OPEN, "[OPEN]"},  {LOG_MODULE_PUB, "[PUB]"}, {LOG_MODULE_XRSSDK, "[XRS]"},
     {LOG_MODULE_RECORD, "[REC]"}, {LOG_MODULE_SD, "[SD]"},   {LOG_MODULE_SYS, "[SYS]"},
     {LOG_MODULE_UI, "[UI]"},      {LOG_MODULE_CQ, "[CQ]"},   {LOG_MODULE_EVENT, "[EVENT]"},
+    {LOG_MODULE_NET, "[NET]"},    {LOG_MODULE_HSM, "[HSM]"},
 };
 
 static unsigned int g_log_level = DEBUG_LOG_LEVEL_INFO;

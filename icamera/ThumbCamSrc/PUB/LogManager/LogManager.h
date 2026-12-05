@@ -78,6 +78,8 @@ typedef enum
     LOG_MODULE_UI = 0x01 << 6,     /* UI */
     LOG_MODULE_CQ = 0x01 << 7,     /* CircleQueue */
     LOG_MODULE_EVENT = 0x01 << 8,  /* EVENT事件路由 */
+    LOG_MODULE_NET = 0x01 << 9,    /* NET */
+    LOG_MODULE_HSM = 0x01 << 10,   /* HSM状态机 */
     LOG_MODULE_ALL = 0xFFFFFFFF,
 } LOG_MODULE_E;
 

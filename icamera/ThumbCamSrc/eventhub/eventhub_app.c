@@ -61,6 +61,15 @@ static const eventhub_event_desc_t g_event_table[] = {
     {EVENTHUB_EV_APP_CONNECTED, "app.connected"},
     {EVENTHUB_EV_APP_DISCONNECTED, "app.disconnected"},
     {EVENTHUB_EV_APP_COMMAND, "app.command"},
+    {EVENTHUB_EV_WIFI_SCAN_DONE, "wifi.scan_done"},
+    {EVENTHUB_EV_WIFI_MODE_CHANGED, "wifi.mode_changed"},
+    {EVENTHUB_EV_WIFI_AP_STARTED, "wifi.ap_started"},
+    {EVENTHUB_EV_WIFI_AP_STOPPED, "wifi.ap_stopped"},
+    {EVENTHUB_EV_WIFI_CONNECT_FAIL, "wifi.connect_fail"},
+    {EVENTHUB_EV_NET_IP_CHANGED, "net.ip_changed"},
+    {EVENTHUB_EV_NET_TYPE_CHANGED, "net.type_changed"},
+    {EVENTHUB_EV_BT_STATE_CHANGED, "bt.state_changed"},
+    {EVENTHUB_EV_BT_RECV_DATA, "bt.recv_data"},
 
     /* 界面 */
     {EVENTHUB_EV_UI_REFRESH, "ui.refresh"},
@@ -72,6 +81,7 @@ static const eventhub_event_desc_t g_event_table[] = {
     {EVENTHUB_EV_USB_MODE_CHANGED, "usb.mode_changed"},
     {EVENTHUB_EV_BATTERY_LEVEL, "device.battery_level"},
     {EVENTHUB_EV_TEMPERATURE, "device.temperature"},
+    {EVENTHUB_EV_ETH_LINK_CHANGED, "eth.link_changed"},
 };
 
 #define EVENTHUB_EVENT_COUNT ((int)(sizeof(g_event_table) / sizeof(g_event_table[0])))

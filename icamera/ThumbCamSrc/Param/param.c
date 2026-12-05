@@ -12,6 +12,10 @@
     * 只读保护：g_ro_file 指向的保护配置在首次 cfg_set_value_* 时惰性
     * 加载到 g_ro_cfg，之后所有实例的写入对其中已存在的 [Section]/Key
     * 直接忽略（返回 CFG_OK），用于出厂参数锁定。
+    *
+    * 首尾校验段：加载时强校验 [system]/dvr=idvr9000（首）与 [end]/dvr=idvr9000
+    * （尾），缺失/不匹配返回 CFG_ERR_INVALID_MARK（识别掉电截断）；落盘时两
+    * 个校验段固定在文件最前/最后并自动补齐，新增段不会破坏尾标记。
     */
 #include <errno.h>
 #include <limits.h>
@@ -34,6 +38,13 @@
 #define CFG_PATH_LEN (512)
 /*! 行缓冲大小（预留换行与结束符） */
 #define CFG_LINE_BUF (CFG_INI_LINE_LEN + 2)
+
+/*! 首尾校验段：首部 [system]/dvr=idvr9000、尾部 [end]/dvr=idvr9000
+ *  （对齐 PAR/Edvr.cfg 约定，checkConfigFile.sh 的 cfgComplete 据此判定文件完整性） */
+#define CFG_MARK_HEAD_SECT "system"
+#define CFG_MARK_TAIL_SECT "end"
+#define CFG_MARK_KEY "dvr"
+#define CFG_MARK_VALUE "idvr9000"
 
 /* ============================ 数据结构 ============================ */
 
@@ -118,7 +129,31 @@ static int cfg_backup_file(const char *path)
 }
 
 /*!
+*  @brief 写段内键值对（持锁调用）
+*  @param skip_key 跳过该键名（写 NULL 不跳过）；用于校验段保留键由固定标记行输出
+*  @return CFG_OK 成功，CFG_ERR_WRITE_FILE 写失败
+*/
+static int cfg_write_section_keys(FILE *fp, const cfg_section_t *sect, const char *skip_key)
+{
+    for (int j = 0; j < sect->key_count; j++)
+    {
+        if (NULL != skip_key && 0 == strcmp(sect->kv[j].name, skip_key))
+        {
+            continue;
+        }
+        if (fprintf(fp, "%s=%s\n", sect->kv[j].name, sect->kv[j].value) < 0)
+        {
+            return CFG_ERR_WRITE_FILE;
+        }
+    }
+    return CFG_OK;
+}
+
+/*!
 *  @brief 原子写文件：写 path.tmp 后 rename 覆盖 path
+*  @note  首尾校验段固定输出：[system]/dvr=idvr9000 在文件最前、[end]/dvr=idvr9000
+*         在文件最后，内存中缺失时自动补齐。普通段新增后不会排到 [end] 之后，
+*         保证 checkConfigFile.sh 的 cfgComplete 与下次加载强校验均能通过
 */
 static int cfg_write_file_atomically(const char *path, const cfg_handle_t *handle)
 {
@@ -132,19 +167,49 @@ static int cfg_write_file_atomically(const char *path, const cfg_handle_t *handl
         return CFG_ERR_OPEN_FILE;
     }
 
+    /* 首部校验段：固定标记行 + [system] 段其余键 */
+    if (fprintf(fp, "\n[%s]\n%s=%s\n", CFG_MARK_HEAD_SECT, CFG_MARK_KEY, CFG_MARK_VALUE) < 0)
+    {
+        goto write_err;
+    }
     for (int i = 0; i < handle->sect_count; i++)
     {
         const cfg_section_t *sect = &handle->sect[i];
+        if (0 == strcmp(sect->name, CFG_MARK_HEAD_SECT) && CFG_OK != cfg_write_section_keys(fp, sect, CFG_MARK_KEY))
+        {
+            goto write_err;
+        }
+    }
+
+    /* 普通段（校验段除外，防止排到尾标记之后） */
+    for (int i = 0; i < handle->sect_count; i++)
+    {
+        const cfg_section_t *sect = &handle->sect[i];
+        if (0 == strcmp(sect->name, CFG_MARK_HEAD_SECT) || 0 == strcmp(sect->name, CFG_MARK_TAIL_SECT))
+        {
+            continue;
+        }
         if (fprintf(fp, "\n[%s]\n", sect->name) < 0)
         {
             goto write_err;
         }
-        for (int j = 0; j < sect->key_count; j++)
+        if (CFG_OK != cfg_write_section_keys(fp, sect, NULL))
         {
-            if (fprintf(fp, "%s=%s\n", sect->kv[j].name, sect->kv[j].value) < 0)
-            {
-                goto write_err;
-            }
+            goto write_err;
+        }
+    }
+
+    /* 尾部校验段：固定标记行 + [end] 段其余键 */
+    if (fprintf(fp, "\n[%s]\n%s=%s\n", CFG_MARK_TAIL_SECT, CFG_MARK_KEY, CFG_MARK_VALUE) < 0)
+    {
+        goto write_err;
+    }
+    for (int i = 0; i < handle->sect_count; i++)
+    {
+        const cfg_section_t *sect = &handle->sect[i];
+        if (0 == strcmp(sect->name, CFG_MARK_TAIL_SECT) && CFG_OK != cfg_write_section_keys(fp, sect, CFG_MARK_KEY))
+        {
+            goto write_err;
         }
     }
 
@@ -412,6 +477,37 @@ static int cfg_parse_key(char *line, char *key, int key_size, char *value, int v
 }
 
 /*!
+*  @brief 校验首尾校验段（持锁调用）：首个段须为 [system] 且含 dvr=idvr9000，
+*         最后一个段须为 [end] 且含 dvr=idvr9000
+*  @note  校验段是掉电完整性的唯一标记：写盘先写内容后写尾标记，截断的文件
+*         必然缺尾标记，据此拒绝加载坏文件（同 PAR 强校验语义）
+*  @return CFG_OK 校验通过，CFG_ERR_INVALID_MARK 校验段缺失或不匹配
+*/
+static int cfg_check_mark(const cfg_handle_t *handle)
+{
+    if (handle->sect_count < 2)
+    {
+        return CFG_ERR_INVALID_MARK;
+    }
+
+    const cfg_section_t *head = &handle->sect[0];
+    const cfg_section_t *tail = &handle->sect[handle->sect_count - 1];
+    if (0 != strcmp(head->name, CFG_MARK_HEAD_SECT) || 0 != strcmp(tail->name, CFG_MARK_TAIL_SECT))
+    {
+        return CFG_ERR_INVALID_MARK;
+    }
+
+    cfg_key_t *head_kv = cfg_find_key(head, CFG_MARK_KEY);
+    cfg_key_t *tail_kv = cfg_find_key(tail, CFG_MARK_KEY);
+    if (NULL == head_kv || 0 != strcmp(head_kv->value, CFG_MARK_VALUE) || NULL == tail_kv ||
+        0 != strcmp(tail_kv->value, CFG_MARK_VALUE))
+    {
+        return CFG_ERR_INVALID_MARK;
+    }
+    return CFG_OK;
+}
+
+/*!
 *  @brief 解析 ini 文件到句柄（调用方已保证句柄为空且未持锁）
 *  @param create_if_missing 1=文件不存在时创建空文件并返回 CFG_ERR_EMPTY_FILE
 *                         0=文件不存在直接返回 CFG_ERR_FILE_NOT_EXIST
@@ -525,6 +621,19 @@ static int cfg_load_ini(cfg_handle_t *handle, const char *path, int create_if_mi
         return ret;
     }
 
+    /* 首尾校验段强校验：空文件除外（返回 CFG_ERR_EMPTY_FILE，句柄仍可用） */
+    if (handle->sect_count > 0)
+    {
+        ret = cfg_check_mark(handle);
+        if (CFG_OK != ret)
+        {
+            LOG_E(LOG_MODULE_PUB, "[CFG] %s mark check failed: need head [%s]%s=%s and tail [%s]%s=%s", path,
+                  CFG_MARK_HEAD_SECT, CFG_MARK_KEY, CFG_MARK_VALUE, CFG_MARK_TAIL_SECT, CFG_MARK_KEY, CFG_MARK_VALUE);
+            cfg_free_memory(handle);
+            return ret;
+        }
+    }
+
     handle->file = strdup(path);
     if (NULL == handle->file)
     {
@@ -580,6 +689,14 @@ static int cfg_set_value_nl(cfg_handle_t *handle, const char *section, const cha
     {
         LOG_W(LOG_MODULE_PUB, "[CFG] set [%s]%s rejected: section/key/value exceeds ini length limit", section, key);
         return CFG_ERR_PARAM;
+    }
+
+    /* 校验段保留键：禁止改为标记值以外的内容，保证内存与落盘的校验段始终有效 */
+    if ((0 == strcmp(section, CFG_MARK_HEAD_SECT) || 0 == strcmp(section, CFG_MARK_TAIL_SECT)) &&
+        0 == strcmp(key, CFG_MARK_KEY) && 0 != strcmp(value, CFG_MARK_VALUE))
+    {
+        LOG_W(LOG_MODULE_PUB, "[CFG] mark key [%s]%s is reserved, set rejected", section, key);
+        return CFG_ERR_INVALID_MARK;
     }
 
     /* 只读保护：key 在保护配置中则忽略本操作（同 PAR customrocfg 行为） */

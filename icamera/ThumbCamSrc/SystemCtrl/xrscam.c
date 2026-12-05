@@ -16,6 +16,7 @@
 #ifdef __SUPPORT_RTSP_DEBUG__
 #include "rtsp_debug.h"
 #endif
+#include "net_api.h"
 
 static void sigstop(int signo)
 {
@@ -88,6 +89,8 @@ int main(void)
     param_init(); /* 初始化参数模块 */
 
     eventhub_app_init(); /* 初始化事件路由模块（注册全部常用事件） */
+
+    net_init(); /* 网络模块 */
 
     Xrs_Sdk_Init(); /* 初始化 xrssdk */
 
