@@ -18,7 +18,7 @@ include profile
 include ../../baseline/baseline_version.mk
 
 # ---- 功能模块清单 ----
-MODS := PUB Param RShell CircleQueue StateMachine XrsSdk UI ThumbCamDemo eventhub SystemCtrl NET
+MODS := PUB Param RShell CircleQueue StateMachine XrsSdk UI ThumbCamDemo eventhub SystemCtrl NET REC SD mp4 Player
 
 # 调试用 RTSP 服务
 ifeq ($(SUPPORT_RTSP_DEBUG),yes)
