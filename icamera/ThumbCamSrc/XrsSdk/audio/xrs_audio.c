@@ -71,24 +71,6 @@ static XRS_AUDIO_S g_stAudio = {.mtx = PTHREAD_MUTEX_INITIALIZER,
                                 .bAencChnOpened = 0};
 
 /*!
-    *  @brief 取当前时间戳（秒 + 微秒）
-    *  @param pu32Sec  输出参数，秒
-    *  @param pu32Usec 输出参数，微秒
-    */
-static void GetTimeStamp(uint32_t *pu32Sec, uint32_t *pu32Usec)
-{
-    struct timespec stTs;
-    if (0 != clock_gettime(CLOCK_REALTIME, &stTs))
-    {
-        *pu32Sec = 0;
-        *pu32Usec = 0;
-        return;
-    }
-    *pu32Sec = (uint32_t)stTs.tv_sec;
-    *pu32Usec = (uint32_t)(stTs.tv_nsec / 1000);
-}
-
-/*!
     *  @brief 音频编码数据回调（由基线 AENC 线程调用）
     *  @param data 真实 G711 码流数据（不含基线帧头）
     *  @param size 数据长度
@@ -107,9 +89,9 @@ static SINT32 AudioDataCallback(SINT32 stype, SINT32 idx, SINT8 *pHead, SINT32 H
                   data, size);
     }
 
-    uint32_t u32Sec = 0;
-    uint32_t u32Usec = 0;
-    GetTimeStamp(&u32Sec, &u32Usec);
+    MSSTD_S *pstMsstd = (MSSTD_S *)pHead;
+    uint32_t u32Sec = pstMsstd->TimeSec;
+    uint32_t u32Usec = pstMsstd->TimeMSec * 1000;
 
     Xrs_Stream_PushAudio((const uint8_t *)data, size, u32Sec, u32Usec);
     return 0;

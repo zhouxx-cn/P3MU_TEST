@@ -147,10 +147,9 @@ typedef void (*thumcam_state_change_cb)(const char *from, const char *to);
 
 /**
  * @brief  启动状态机（创建派发线程 + 初始化状态机到初始状态）
- * @param  product_test 非 0 表示上电检测到产测标记，直接进入产测状态
  * @return 0 成功，-1 失败（重复启动/线程创建失败）
  */
-int ThumCam_HSM_Start(int product_test);
+int ThumCam_HSM_Start(void);
 
 /**
  * @brief  停止状态机（退出派发线程；不会主动执行当前状态的 EXIT 收尾，

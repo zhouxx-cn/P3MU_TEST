@@ -29,13 +29,7 @@ static int bridge_event_cb(const eventhub_event_t *event, void *user_data)
     {
     case EVENTHUB_EV_WIFI_CONNECTED:
     {
-        char ssid_buf[128] = {0}; /* 连接事件 ssid 拷贝（供 PostEvent 参数生命周期） */
-        const char *ssid = (const char *)eventhub_event_get_payload(event);
-        if (ssid != NULL)
-        {
-            snprintf(ssid_buf, sizeof(ssid_buf), "%s", ssid);
-        }
-        ThumCam_HSM_PostEvent(MSG_WIFI_CONNECTED, ssid_buf);
+        ThumCam_HSM_PostEvent(MSG_WIFI_DISCONNECTED, NULL);
         break;
     }
     case EVENTHUB_EV_WIFI_DISCONNECTED:

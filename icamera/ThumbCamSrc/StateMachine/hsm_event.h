@@ -17,10 +17,10 @@ extern "C"
 {
 #endif
 
-/** 启动桥接（订阅网络事件）。由 ThumCam_HSM_Start() 内部调用（须在 eventhub_app_init 之后） */
+/** 订阅事件 */
 int hsm_event_init(void);
 
-/** 停止桥接（退订并销毁订阅者）。由 ThumCam_HSM_Stop() 内部调用 */
+/** 退订事件 */
 void hsm_event_uninit(void);
 
 #ifdef __cplusplus

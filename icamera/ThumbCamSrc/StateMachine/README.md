@@ -384,11 +384,8 @@ int main(void)
     ThumCam_HSM_SetDelayPhotoSeconds(3);
     ThumCam_HSM_RegisterStateChangeCb(on_state_change);
 
-    /* 上电检测 SD 产测标记文件 */
-    int product_test = access("/mnt/sd/PRODUCTTEST", F_OK) == 0;
-
-    if (ThumCam_HSM_Start(product_test) != 0)
-        return -1;                      /* 初始态 = POWER_OFF 或 PRODUCT_TEST */
+    if (ThumCam_HSM_Start() != 0)
+        return -1;
 
     /* ... 各事件生产者线程启动，例如按键线程： ... */
     /* ThumCam_HSM_PostEvent(MSG_POWER_KEY_SHORT, NULL);   // 开机 */

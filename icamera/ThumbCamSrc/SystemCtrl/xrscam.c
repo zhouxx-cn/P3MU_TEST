@@ -96,7 +96,7 @@ int main(void)
 
     CQAdapter_Init(); /* 初始化码流循环缓冲区 */
 
-    ThumCam_HSM_Start(1); /* 启动状态机 */
+    ThumCam_HSM_Start(); /* 启动状态机 */
 
     /* 启动拇指相机 UI demo:
     * 从 xrssdk 子码流取 240x320 NV12(不编码) -> ui_video_refresh 推给 UI 框架

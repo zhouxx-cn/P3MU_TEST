@@ -18,6 +18,8 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <stdio.h>
+
+#include "common_pub.h"
 #include "global_macro.h"
 #include "thumcam_hsm_internal.h"
 #include "hsm_event.h"
@@ -319,7 +321,7 @@ static void *hfsm_thread_loop(void *arg)
 /* ==================================================================================
  * 公共 API 实现
  * ================================================================================== */
-int ThumCam_HSM_Start(int product_test)
+int ThumCam_HSM_Start(void)
 {
     pthread_mutex_lock(&g_hfsm.q_lock);
     if (g_hfsm.started)
@@ -329,7 +331,7 @@ int ThumCam_HSM_Start(int product_test)
     }
 
     g_hfsm.inited = false;
-    g_hfsm.init_state = product_test ? &product_test_state : &power_off_state;
+    g_hfsm.init_state = IsProductMode() ? &product_test_state : &power_off_state;
     memset(&g_hfsm.queue, 0, sizeof(g_hfsm.queue));
     g_hfsm.q_head = 0;
     g_hfsm.q_tail = 0;
@@ -354,7 +356,7 @@ int ThumCam_HSM_Start(int product_test)
     g_hfsm.started = true;
     pthread_mutex_unlock(&g_hfsm.q_lock);
 
-    /* HSM 自管理：状态机就绪后创建事件订阅者（须在 eventhub_app_init 之后） */
+    /* 状态机就绪后创建事件订阅者（须在 eventhub_app_init 之后） */
     hsm_event_init();
     return 0;
 }
@@ -363,7 +365,7 @@ void ThumCam_HSM_Stop(void)
 {
     pthread_t tid;
 
-    /* HSM 自管理：先注销事件订阅，停止喂事件，再停派发线程 */
+    /* 先注销事件订阅，停止喂事件，再停派发线程 */
     hsm_event_uninit();
 
     pthread_mutex_lock(&g_hfsm.q_lock);
