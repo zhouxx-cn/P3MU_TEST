@@ -21,20 +21,15 @@
 /* ui 工程师的 UI 框架 */
 #include "ui_main.h"
 #include "ui_video.h"
-#include "ui_input.h"
 
 /* xrssdk 子码流(NV12)取帧 */
 #include "xrs_video.h"
-/* xrssdk 板级硬件：物理按键读取 */
-#include "xrs_halmod.h"
 /* xrssdk LCD 送显 */
 #include "xrs_lcd.h"
 
-/* ======================= 物理按键(IPC 三键) =======================
- * S1 呼叫键 / S2 挂断键 / S3 复位键。按键状态统一经 xrssdk 板级硬件接口
- * (Xrs_HalMod_GetResetKeyStatus / Xrs_HalMod_GetCallKeyStatus)读取,
- * 不再直接依赖 zwsdk/Hi_MPP。出参 0=按下(XRS_KEY_PRESSED) 1=松开。 */
-#define TC_KEY_PRESSED 0 /* XRS_KEY_PRESSED: 0=按下 */
+/* 物理按键源已独立到 SystemCtrl/input_key_ctrl.c：
+ * 扫描线程 → 消抖/长按 → eventhub 发布(0x02 KEY 域) → UI 订阅/状态机裁决，
+ * 本文件不再直接读键。 */
 
 #define TC_W (UI_PREVIEW_W) /* 240 */
 #define TC_H (UI_PREVIEW_H) /* 320 */
@@ -65,36 +60,6 @@ static void tc_sub_frame_cb(const uint8_t *pData, uint32_t u32Len, uint32_t u32W
     ui_video_refresh(UI_PIX_NV12, pData, u32Len, (uint16_t)u32Width, (uint16_t)u32Height, s_seq++);
 }
 
-/* ======================= 3) 物理按键扫描(UI 框架弱函数强实现) =======================
- * 用户定义: S1/S2 做选择跳转(上/下), S3 做确认(OK)。
- * 返回"当前按下"的单个逻辑键; 消抖与按下/抬起边沿由 ui_input_key.c 扫描线程统一处理。
- * 本强实现覆盖 libui.a 中 ui_input_key.c 的 __attribute__((weak)) ui_key_scan_hw。 */
-ui_key_code_t ui_key_scan_hw(void)
-{
-    int call = 1, hangup = 1, reset = 1; /* 1=松开 */
-
-    /* S3 复位键 -> 确认(OK), 优先级最高 */
-    if (XRS_OK == Xrs_HalMod_GetResetKeyStatus(&reset) && TC_KEY_PRESSED == reset)
-    {
-        return UI_KEY_OK;
-    }
-
-    /* S1 呼叫键 -> 上(UP); S2 挂断键 -> 下(DOWN) */
-    if (XRS_OK == Xrs_HalMod_GetCallKeyStatus(&call, &hangup))
-    {
-        if (TC_KEY_PRESSED == call)
-        {
-            return UI_KEY_UP;
-        }
-        if (TC_KEY_PRESSED == hangup)
-        {
-            return UI_KEY_DOWN;
-        }
-    }
-
-    return UI_KEY_NONE;
-}
-
 /* ======================= 对外入口 ======================= */
 int ThumbCamDemo_Start(void)
 {
@@ -115,11 +80,7 @@ int ThumbCamDemo_Start(void)
     }
     ui_main_start();
 
-    /* 2) 启动物理按键源: 本文件强实现 ui_key_scan_hw() 读三键
-     *    S1->上(UP)  S2->下(DOWN)  S3->确认(OK); 扫描线程负责消抖与边沿 */
-    ui_input_key_start();
-
-    /* 3) 启动 xrssdk 子码流: NV12 经 tc_sub_frame_cb 推给 UI(xrssdk 内部自建取帧线程)。
+    /* 2) 启动 xrssdk 子码流: NV12 经 tc_sub_frame_cb 推给 UI(xrssdk 内部自建取帧线程)。
      *    取流失败不拆 UI: 菜单仍可用按键操作, 仅无视频底图。 */
     if (XRS_OK != Xrs_Video_StartSubStream(tc_sub_frame_cb, NULL))
     {
@@ -147,6 +108,5 @@ void ThumbCamDemo_Stop(void)
     /* 先停子码流取帧(xrssdk 内部 join 取帧线程), 再停 UI */
     Xrs_Video_StopSubStream();
 
-    ui_input_key_stop();
     ui_main_stop();
 }

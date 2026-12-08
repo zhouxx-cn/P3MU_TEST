@@ -4,8 +4,8 @@
  *
  * @details
  *  演示四件事：
- *    1) 用 LCD 刷新回调初始化并启动 UI；
- *    2) 物理按键源接入（样机可用弱实现/注入）；
+ *    1) 用 LCD 刷新回调初始化并启动 UI（按键订阅桥随之自动开启）；
+ *    2) 物理按键硬件源在 SystemCtrl/input_key_ctrl.c，业务侧只需启它；
  *    3) IPC 子码流线程把 240x320 YUV 推给 ui_video_refresh；
  *    4) 触摸屏接入（真机预留，样机无触摸硬件不启动）。
  *
@@ -15,7 +15,7 @@
 #include "ui_main.h"
 #include "ui_input.h"
 #include "ui_video.h"
-#include "ui_menu.h" /* ui_cam_set_ops 等（如需注入真机动作） */
+#include "ui_menu.h" /* 页面注册声明 */
 #include <pthread.h>
 #include <unistd.h>
 #include <string.h>
@@ -79,9 +79,9 @@ int app_ui_demo_main(void)
     }
     ui_main_start();
 
-    /* 2) 启动物理按键源（样机无实体键时，ui_key_scan_hw 弱实现返回无键，
-     *    可改用 ui_input_key_inject 驱动测试） */
-    ui_input_key_start();
+    /* 2) 物理按键无需启动：按键硬件源在 SystemCtrl/input_key_ctrl.c（发布
+     *    eventhub 0x02 KEY 域），UI 订阅桥由 ui_input_init() 自动开启；
+     *    本地测试可用 ui_input_key_inject() 直接注入按键 */
 
     /* 3) 启动 IPC 子码流推流线程 */
     s_stream_run = 1;
@@ -98,7 +98,6 @@ int app_ui_demo_main(void)
     /* 退出清理（示例不可达） */
     s_stream_run = 0;
     pthread_join(t_stream, NULL);
-    ui_input_key_stop();
-    ui_main_stop();
+    ui_main_stop(); /* 内部经 ui_input_deinit 停止按键订阅桥 */
     return 0;
 }

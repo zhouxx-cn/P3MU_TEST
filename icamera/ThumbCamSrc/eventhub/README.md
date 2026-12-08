@@ -144,13 +144,32 @@ eventhub_publish(&ev);
 
 | 模块号 | 域 | 典型事件 |
 |---|---|---|
-| `0x01` | SYS | 上电、关机、休眠、屏保、低电、过温、状态变更 |
-| `0x02` | KEY | 按键按下 / 释放 |
+| `0x01` | SYS | 上电、关机、休眠、屏保、低电、过温、状态/模式/配置变更、意图拒绝回执 |
+| `0x02` | KEY | 按键按下 / 释放（UP/DOWN/OK + 预留 POWER，见 key 码定义） |
 | `0x03` | MEDIA | 录像起停、分片完成、拍照完成、媒体错误、回放 |
 | `0x04` | STORAGE | SD 卡插拔、写满、错误、文件列表变化 |
 | `0x05` | NET | WiFi 连接、APP 连接、APP 指令 |
 | `0x06` | UI | 界面刷新、提示 |
 | `0x07` | DEVICE | USB 插拔与模式、电池电量、温度 |
+| `0x08` | USH | 用户意图（UI → HSM 单向业务语义：模式/快门/回放/USB/配置/活动） |
+
+**主链路事件流（新架构，见 doc/UI和HSM通信架构.md）**：
+
+```
+input_key_ctrl(SystemCtrl) ── 0x02 KEY_PRESSED/RELEASED ──┐
+                                                          ├─→ UI 订阅 KEY（LVGL 输入）
+                                                          │   UI 消费后发布 0x08 USH 意图
+hsm_event.c(StateMachine) ◄── 0x08 USH + 0x02 POWER + 硬件/媒体域 ──→ HSM 裁决
+                                                          │
+UI ui_cam 订阅 0x01 SYS 回执（STATE/MODE/CFG_CHANGED/OP_REJECTED）←─┘
+```
+
+USH 域关键约定（与 UI-HSM-事件全量清单.md 对齐，有裁剪）：
+- 全部 15 类配置项合并为一条 `EVENTHUB_EV_USH_CFG_UPDATE`（arg1=EVENTHUB_CFG_*，arg2=值）；
+- 电源键不走 USH（无 UI 上下文，直接在 KEY 域消费）；
+- 工作模式/USB 模式/配置项 ID 的取值统一在本头文件定义
+  （`EVENTHUB_WORK_MODE_*` / `EVENTHUB_USB_MODE_*` / `EVENTHUB_CFG_*`），
+  UI（`ui_work_mode_t` 等）与状态机（`thumcam_work_mode_e` 等）三方数值严格对齐。
 
 新增事件的步骤：
 
@@ -223,16 +242,16 @@ make clean   PRODUCT_TYPE=P3MU
 
 ---
 
-## 9. 接入建议
+## 9. 当前接入点（已落地）
 
-第一批接入点（按优先级）：
+| 位置 | 角色 | 订阅 / 发布 |
+|---|---|---|
+| `SystemCtrl/input_key_ctrl.c` | 按键事件源 | 发布 `KEY_PRESSED` / `KEY_RELEASED`（扫描/消抖/长按） |
+| `UI/ui_input/ui_input_key.c` | UI 输入桥 | 订阅 `KEY_PRESSED` / `KEY_RELEASED` → ui_msgq → LVGL |
+| `UI/ui_menu/ui_cam.c` | UI 瘦控制器 | 发布 0x08 USH 意图；订阅 0x01 SYS 回执 + MEDIA/STORAGE |
+| `StateMachine/hsm_event.c` | HSM 事件桥 | 订阅 USH + KEY(电源) + SYS/STORAGE/DEVICE + MEDIA → MSG_* |
+| `StateMachine/thumcam_hsm.c` | 状态机 | 发布 `SYS_STATE_CHANGED`（状态切换） |
+| `StateMachine/thumcam_states.c` | 状态机 | 发布 `SYS_MODE_CHANGED` / `SYS_CFG_CHANGED` / `SYS_OP_REJECTED` |
 
-| 位置 | 事件 |
-|---|---|
-| `UI/ui_input/ui_input_key.c` | `KEY_PRESSED` / `KEY_RELEASED` |
-| `StateMachine/thumcam_hsm.c` | `SYS_STATE_CHANGED` |
-| `SystemCtrl`（电源 / 卡检测） | `SYS_POWER_ON` / `SYS_BATTERY_LOW` / `SD_INSERT` / `SD_REMOVE` |
-| 媒体模块 | `MEDIA_REC_START` / `MEDIA_REC_STOP` / `MEDIA_REC_SEGMENT_DONE` / `MEDIA_PHOTO_DONE` |
-
-接入原则：**状态机只产生事件，UI 只消费事件**，
+接入原则：**状态机只产生与裁决事件，UI 只消费事件回执**，
 两者之间不再直接互相调用，避免 UI 刷新逻辑渗进业务状态机。

@@ -9,11 +9,11 @@
  *    - pointer indev : 触摸坐标 → 点击/滑动（当前样机无触摸屏，注册后休眠，
  *                      为真机触摸屏预留，接入点见 ui_input_feed()）
  *
- *  输入源在各自线程里采集，经 ui_msgq 投递（UI_EVT_KEY / UI_EVT_POINT），
+ *  输入源在各自线程/回调里采集，经 ui_msgq 投递（UI_EVT_KEY / UI_EVT_POINT），
  *  UI 线程 ui_input_feed() 把事件缓存，LVGL read_cb 再取用。
  *
- *  迁移真机：按键换掉 ui_input_key 的底层扫描、触摸屏驱动把坐标经
- *  ui_msgq 投递 UI_EVT_POINT 即可，抽象层与页面零改动。
+ *  迁移真机：按键硬件扫描在 SystemCtrl/input_key_ctrl.c（eventhub 发布），
+ *  触摸屏驱动把坐标经 ui_msgq 投递 UI_EVT_POINT 即可，抽象层与页面零改动。
  */
 #ifndef __UI_INPUT_H__
 #define __UI_INPUT_H__
@@ -54,17 +54,18 @@ lv_group_t *ui_input_get_group(void);
  */
 void ui_input_feed(const ui_event_t *evt);
 
-/* ============ 源 1：物理按键 ============ */
+/* ============ 源 1：物理按键（eventhub 订阅桥） ============ */
 
 /**
- * @brief 启动物理按键扫描源（创建按键扫描线程）。
+ * @brief 启动物理按键输入源（创建 eventhub 订阅者）。
  * @return UI_OK / UI_ERR
- * @note  可在任意时机（通常主程序启动时）调用；内部通过 ui_msgq 投递按键事件。
- *        样机的具体 GPIO/ADC 扫描在 .c 里以弱函数预留，真机实现替换即可。
+ * @note  可在任意时机（通常主程序启动时）调用。按键扫描/消抖/长按在
+ *        SystemCtrl/input_key_ctrl.c 完成，经 eventhub(0x02 KEY 域) 发布，
+ *        本模块订阅后经 ui_msgq 投递按键事件。
  */
 int ui_input_key_start(void);
 
-/** @brief 停止按键扫描源。 */
+/** @brief 停止物理按键输入源（销毁订阅者）。 */
 void ui_input_key_stop(void);
 
 /**

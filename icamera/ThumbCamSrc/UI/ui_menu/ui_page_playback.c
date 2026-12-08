@@ -5,8 +5,8 @@
  * @details
  *  文件列表通过可注入的 ui_pb_source_t 钩子提供（样机用桩造几条假数据），
  *  真机把钩子接到 DVR_SDK 的 SnapShot/录像文件管理即可，页面逻辑不变。
- *  交互：UP/DOWN 选择缩略图，OK 播放，长按/菜单键删除（样机用 OK 播放、
- *  在选中态下 BACK 之外提供删除确认弹窗）。
+ *  交互：UP/DOWN 选择缩略图，OK 播放；"返回"按钮发布 USH_EV_USH_PAGE_BACK
+ *  意图（翻页/删除的 USH_EV_USH_PB_* 意图链路已预留，待媒体层接入）。
  */
 #include "ui_page.h"
 #include "ui_menu.h"
@@ -151,12 +151,12 @@ static void build_grid(ui_page_t *self)
     }
 }
 
-/* 屏幕返回按钮（3 键布局无实体返回键）：恢复拍摄模式并回预览 */
+/* 屏幕返回按钮（3 键布局无实体返回键）：发布返回意图，
+ * 恢复拍摄模式与页面切换由状态机裁决（PAGE_BACK → 状态回执导航） */
 static void pb_back_cb(lv_event_t *e)
 {
     UI_UNUSED(e);
-    ui_cam_mode_back();
-    ui_page_pop();
+    ui_cam_intent_page_back();
 }
 
 static lv_obj_t *pb_create(ui_page_t *self, lv_obj_t *parent)

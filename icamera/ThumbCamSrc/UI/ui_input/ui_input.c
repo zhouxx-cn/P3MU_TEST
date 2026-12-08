@@ -77,12 +77,21 @@ int ui_input_init(void)
         return UI_ERR;
     }
 
+    /* 启动物理按键输入源（eventhub 0x02 KEY 域订阅桥 → ui_msgq）。
+     * 随输入抽象层自动启停，业务侧无需（也不应再）手动调用。 */
+    if (ui_input_key_start() != UI_OK)
+    {
+        UI_LOGE("ui_input_key_start failed (keys unavailable)");
+        return UI_ERR;
+    }
+
     UI_LOGI("ui_input init ok (keypad + pointer[reserved for touch])");
     return UI_OK;
 }
 
 void ui_input_deinit(void)
 {
+    ui_input_key_stop();
     s_kp_indev = NULL;
     s_pt_indev = NULL;
     s_cur_group = NULL;

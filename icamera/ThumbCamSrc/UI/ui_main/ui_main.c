@@ -16,6 +16,7 @@
 #include "ui_input.h"
 #include "ui_video.h"
 #include "ui_statusbar.h"
+#include "ui_cam.h"
 #include "ui_theme.h"
 #include "ui_res.h"
 #include "ui_popup.h"
@@ -154,7 +155,9 @@ static void handle_event(const ui_event_t *evt)
         break;
 
     case UI_EVT_BIZ:
-        /* 业务状态：状态栏先吃，再给页面 */
+        /* 业务状态：ui_cam 先更新缓存并按状态机回执驱动页面栈导航，
+         * 状态栏随后刷新，最后才给页面 */
+        ui_cam_on_biz(&evt->u.biz);
         ui_statusbar_on_biz(&evt->u.biz);
         ui_page_dispatch(evt);
         break;
@@ -246,6 +249,7 @@ void ui_main_stop(void)
         ui_msgq_post(&quit);
         pthread_join(s_ui_thread, NULL);
     }
+    ui_input_deinit();
     ui_video_deinit();
     ui_port_disp_deinit();
     ui_msgq_deinit();

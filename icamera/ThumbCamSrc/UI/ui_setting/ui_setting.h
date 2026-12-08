@@ -3,10 +3,11 @@
  * @brief   拇指相机参数设置页：数据模型 + 注册接口。
  *
  * @details
- *  设置项与业务解耦：页面只负责展示/编辑 ui_settings_t，并通过可注入的
- *  ui_settings_ops_t 把"持久化/生效"动作交给真机实现（样机用桩）。
- *  设置项严格对齐拇指相机：分辨率、循环录像、WDR、翻转、红外、音频、
- *  时间水印、格式化、恢复出厂、WiFi 配网。
+ *  设置项与业务解耦：页面只负责展示/编辑 ui_settings_t；普通项修改经
+ *  ui_cam 发布 USH_CFG_UPDATE 意图（状态机是配置权威），可注入的
+ *  ui_settings_ops_t 只承担"持久化/格式化/恢复出厂/配网"类动作
+ *  （样机用桩）。设置项严格对齐拇指相机：分辨率、循环录像、WDR、翻转、
+ *  红外、音频、时间水印、格式化、恢复出厂、WiFi 配网。
  */
 #ifndef __UI_SETTING_H__
 #define __UI_SETTING_H__
@@ -60,12 +61,13 @@ typedef struct
     int language;               /**< UI 语言（ui_lang_id_t，随 save 持久化；choice 项用 int* 访问，须为 int） */
 } ui_settings_t;
 
-/** @brief 设置动作钩子（真机注入；样机用桩）。 */
+/** @brief 设置动作钩子（真机注入；样机用桩）。
+ *  @note  普通配置项的"生效"已改走 USH_CFG_UPDATE 意图（状态机裁决），
+ *         本结构只保留持久化与危险动作钩子。 */
 typedef struct
 {
     int (*load)(ui_settings_t *out);       /**< 读取持久化设置 */
     int (*save)(const ui_settings_t *in);  /**< 保存设置 */
-    int (*apply)(const ui_settings_t *in); /**< 使设置生效（下发 ISP/编码等） */
     int (*format_storage)(void);           /**< 格式化存储 */
     int (*factory_reset)(void);            /**< 恢复出厂 */
     int (*wifi_config_start)(void);        /**< 进入 WiFi 配网 */

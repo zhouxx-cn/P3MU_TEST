@@ -7,8 +7,9 @@
  *    - TOGGLE : 开关（循环录像/WDR/音频/水印/WiFi）
  *    - CHOICE : 多选项循环切换（分辨率/翻转/红外）
  *    - ACTION : 动作（格式化/恢复出厂/WiFi 配网），危险动作走确认框
- *  OK：toggle 翻转 / choice 切下一个 / action 执行
- *  BACK：保存并返回菜单。
+ *  OK：toggle 翻转 / choice 切下一个 / action 执行；普通项修改发布
+ *  USH_CFG_UPDATE 意图（状态机是配置权威）。
+ *  BACK：保存并发布 PAGE_BACK 意图返回预览。
  */
 #include "ui_page.h"
 #include "ui_setting.h"
@@ -18,6 +19,7 @@
 #include "ui_cam.h"
 #include "ui_msgq.h"
 #include "ui_lang.h"
+#include "eventhub_events.h"
 #include <stdio.h>
 
 static ui_page_t s_page;
@@ -142,6 +144,48 @@ static void refresh_value(int i)
     }
 }
 
+/* 设置项字段 → eventhub 配置项 ID（USH_EV_USH_CFG_UPDATE 的 arg1） */
+static int cfg_id_of(const setting_item_t *it)
+{
+    if (it->field == &s_cfg.resolution)
+    {
+        return EVENTHUB_CFG_RESOLUTION;
+    }
+    if (it->field == &s_cfg.loop_record)
+    {
+        return EVENTHUB_CFG_LOOP_RECORD;
+    }
+    if (it->field == &s_cfg.wdr)
+    {
+        return EVENTHUB_CFG_WDR;
+    }
+    if (it->field == &s_cfg.flip)
+    {
+        return EVENTHUB_CFG_FLIP;
+    }
+    if (it->field == &s_cfg.ir)
+    {
+        return EVENTHUB_CFG_IR_NIGHT;
+    }
+    if (it->field == &s_cfg.audio)
+    {
+        return EVENTHUB_CFG_AUDIO;
+    }
+    if (it->field == &s_cfg.watermark)
+    {
+        return EVENTHUB_CFG_WATERMARK;
+    }
+    if (it->field == &s_cfg.wifi_on)
+    {
+        return EVENTHUB_CFG_WIFI_ON;
+    }
+    if (it->field == &s_cfg.language)
+    {
+        return EVENTHUB_CFG_LANGUAGE;
+    }
+    return -1;
+}
+
 /* 危险动作确认回调 */
 static void on_format_confirm(int ok, void *user)
 {
@@ -206,8 +250,8 @@ static void row_activate(int i)
         uint8_t *f = (uint8_t *)it->field;
         *f = !*f;
         refresh_value(i);
-        if (s_ops.apply)
-            s_ops.apply(&s_cfg);
+        /* 发布配置意图：状态机是配置权威，落盘/生效由业务层完成 */
+        ui_cam_intent_cfg_update(cfg_id_of(it), *f);
         /* 音频开关同步到状态栏（经消息队列，保持同一 UI 线程语义） */
         if (it->field == &s_cfg.audio)
         {
@@ -229,8 +273,7 @@ static void row_activate(int i)
             ui_lang_set((ui_lang_id_t)s_cfg.language);
             refresh_names();
         }
-        if (s_ops.apply)
-            s_ops.apply(&s_cfg);
+        ui_cam_intent_cfg_update(cfg_id_of(it), *f);
         break;
     }
     case ITEM_ACTION:
@@ -245,7 +288,8 @@ static void row_click_cb(lv_event_t *e)
     row_activate(i);
 }
 
-/* 屏幕返回按钮（3 键布局无实体返回键）：保存设置并回到预览 */
+/* 屏幕返回按钮（3 键布局无实体返回键）：发布返回意图，
+ * 恢复拍摄模式与页面切换由状态机裁决（PAGE_BACK → 状态回执导航） */
 static void back_btn_cb(lv_event_t *e)
 {
     UI_UNUSED(e);
@@ -253,8 +297,7 @@ static void back_btn_cb(lv_event_t *e)
     {
         s_ops.save(&s_cfg);
     }
-    ui_cam_mode_back();
-    ui_page_pop();
+    ui_cam_intent_page_back();
 }
 
 static lv_obj_t *setting_create(ui_page_t *self, lv_obj_t *parent)

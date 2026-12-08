@@ -12,7 +12,9 @@
 - **当前硬件载体**：海思 IPC 摄像头（Hi3516CV608 / 产品型号 `P3MU`），**仅用于临时仿真拇指相机**，不是最终量产硬件。
 - **码流**：IPC 两路码流——主码流 2304×1296（录像保存）、子码流 240×320（送 UI 层做实时预览背景）。
 - **交互**：本样机**无触摸屏**，两类输入统一封装：
-  1. 物理按键（上/下/确认，共 3 键，无返回键）做焦点导航与模式切换；
+  1. 物理按键（上/下/确认，共 3 键，无返回键）做焦点导航与模式切换。按键硬件
+     扫描在 `SystemCtrl/input_key_ctrl.c`（消抖/长按 → eventhub 0x02 KEY 域），
+     UI 经订阅桥收键，页面消费后发布 USH 意图（0x08 域）交状态机裁决；
   2. 触摸屏（真机预留）：pointer indev 已注册休眠，触摸驱动投递 UI_EVT_POINT 即生效，和物理按键复用同一套交互逻辑。
 - **设计目标**：严格模块化、低耦合、海思相关耦合全部收敛到少量钩子，**方便后续把 UI 代码整体迁移到真实拇指相机硬件**。
 
@@ -52,22 +54,24 @@ iCamera/DVR_SDK/ui/
 │
 ├── ui_input/             # 输入抽象层：屏蔽来源，向上只给 LVGL 事件
 │   ├── ui_input.h/.c         # 注册 keypad + pointer 两个 LVGL indev
-│   └── ui_input_key.h/.c     # 源1：物理按键扫描（ui_key_scan_hw 弱函数，真机强实现）
+│   └── ui_input_key.h/.c     # 源1：物理按键订阅桥（订阅 eventhub 0x02 KEY 域 → ui_msgq；
+│                             #     硬件扫描/消抖/长按在 SystemCtrl/input_key_ctrl.c）
 │                             # 源2：触摸屏（预留）——驱动投递 UI_EVT_POINT 即生效
 │
 ├── ui_statusbar/         # 顶部/底部状态栏
 │   └── ui_statusbar.h/.c #   录制红点闪烁/时间/WiFi/电量/剩余容量/音频/防抖
 │
-├── ui_menu/              # 相机操作页（业务控制器 + 预览 + 菜单 + 回放）
-│   ├── ui_cam.h/.c           # 业务控制器：模式/录制状态机 + 相机动作钩子(ui_cam_ops_t)
+├── ui_menu/              # 相机操作页（瘦控制器 + 预览 + 菜单 + 回放）
+│   ├── ui_cam.h/.c           # 瘦控制器：发布 USH 意图(eventhub 0x08) + 订阅状态回执(0x01)
+│   │                         #   驱动页面栈导航；业务裁决权威在状态机(HSM)
 │   ├── ui_menu.h             # 三个页面的注册声明
-│   ├── ui_page_preview.c     # 预览页：视频底层+状态栏，快门定格动画，延时，1Hz tick
-│   ├── ui_page_menu.c        # 模式主菜单：录像/拍照/延时/回放/设置
+│   ├── ui_page_preview.c     # 预览页：视频底层+状态栏，快门定格动画，1Hz tick
+│   ├── ui_page_menu.c        # 模式主菜单：录像/拍照/延时/回放/设置（发布切模式意图）
 │   └── ui_page_playback.c    # 回放页：缩略图浏览/播放/删除（ui_pb_source_t 钩子）
 │
 ├── ui_setting/           # 参数设置页
 │   └── ui_setting.h/.c   #   分辨率/循环/WDR/翻转/红外/音频/水印/语言/格式化/恢复出厂/WiFi
-│                         #   动作经 ui_settings_ops_t 钩子下发
+│                         #   普通项发布 USH_CFG_UPDATE 意图；格式化等动作暂为本地桩
 │
 ├── ui_popup/             # 弹窗层（最顶）
 │   └── ui_popup.h/.c     #   toast 提示 / 确认框 / 处理中遮罩
@@ -95,11 +99,12 @@ iCamera/DVR_SDK/ui/
 ### 3.2 线程模型（严禁跨线程碰 LVGL）
 
 ```
- [按键扫描线程]  [触摸屏驱动(预留)]  [IPC 子码流线程]   [业务上报线程]
-        │              │                │                 │
-   ui_input_key_  (投递 UI_EVT_     ui_video_refresh   (biz 事件)
-     inject()       POINT)                 │
-        └──────────────┴────────┬───────┴─────────────────┘
+ [input_key_ctrl线程]  [触摸屏驱动(预留)]  [IPC 子码流线程]  [eventhub回执(hub线程)]
+        │                    │                │                │
+   eventhub发布KEY   (投递 UI_EVT_     ui_video_refresh   ui_cam/ui_input_key
+   (SystemCtrl) →      POINT)                 │           订阅回调 post biz/key
+   ui_input_key.c 订阅桥                          │
+        └──────────────┴────────┬───────┴────────────────┘
                                  ▼
                      ui_msgq_post()  (线程安全环形队列)
                                  ▼
@@ -119,8 +124,9 @@ iCamera/DVR_SDK/ui/
 - **keypad indev**：上/下/确认 → `LV_KEY_PREV/NEXT/ENTER`，驱动焦点组导航；
 - **pointer indev**：触摸坐标 → 点击/长按/拖动（**真机触摸屏预留**，样机无触摸硬件，注册后休眠）。
 
-> 样机阶段输入只有物理按键 3 键（上/下/确认）。APP JSON 模拟点击逻辑已移除
-> （原 `ui_input_app.c` 已删除，cJSON 依赖随之解除）；触摸屏真机接入方式见第 8 章。
+> 样机阶段输入只有物理按键 3 键（上/下/确认）。按键硬件源在
+> `SystemCtrl/input_key_ctrl.c`（扫描线程 → 消抖/长按 → eventhub 0x02 KEY 域），
+> UI 侧 `ui_input_key.c` 只做订阅桥；触摸屏真机接入方式见第 8 章。
 
 ---
 
@@ -177,8 +183,8 @@ cfg.lcd_flush = my_lcd_send;   /* 整帧送显回调；内部调底层 Lcd_SendF
 ui_main_init(&cfg);
 ui_main_start();
 
-/* 2) 启动物理按键源（真机实现 ui_key_scan_hw 即可） */
-ui_input_key_start();
+/* 2) 启动物理按键事件源（SystemCtrl/input_key_ctrl.c，发布 eventhub 0x02 KEY 域） */
+input_key_ctrl_init();
 
 /* 3) IPC 子码流线程里，每来一帧 240x320 YUV 就推给 UI */
 ui_video_refresh(UI_PIX_NV12, yuv_buf, yuv_len, 240, 320, seq++);
@@ -186,6 +192,9 @@ ui_video_refresh(UI_PIX_NV12, yuv_buf, yuv_len, 240, 320, seq++);
 /* 4) 触摸屏（真机预留）：触摸驱动线程里把坐标/按下态投递 UI_EVT_POINT */
 /* 样机无触摸硬件，无需实现 */
 ```
+
+> 页面注册阶段（`ui_main_init` 内部）会调用 `ui_cam_init()` 创建 eventhub
+> 订阅者（状态/模式/配置回执 + 意图发布通道），无需业务侧额外调用。
 
 ---
 
@@ -218,8 +227,23 @@ int (*)(uint8_t *pData, uint32_t size);   /* pData=整帧240x320 RGB565, size=15
 ### ui_input（`ui_input/ui_input.h`）
 | 接口 | 说明 |
 |---|---|
-| `int ui_input_key_start(void)` / `ui_input_key_stop()` | 启停物理按键扫描线程 |
+| `int ui_input_key_start(void)` / `ui_input_key_stop()` | 按键订阅桥启停（订阅 eventhub 0x02 KEY 域 → ui_msgq）；
+**由 `ui_input_init/deinit` 自动调用**，业务侧无需手动调用 |
 | `void ui_input_key_inject(code, act)` | 直接注入一个逻辑按键（测试/复用） |
+
+### ui_cam（`ui_menu/ui_cam.h`，意图发布 + 状态回执订阅）
+| 接口 | 说明 |
+|---|---|
+| `ui_cam_intent_mode_select / page_back` | 切模式 / 页面返回（USH 域，页面跳转由状态机回执驱动） |
+| `ui_cam_intent_rec_start / rec_stop` | 录像起停（start 参数 = 子模式 0 普通/1 延时/2 慢动作） |
+| `ui_cam_intent_photo_snap / photo_delay / photo_delay_cancel` | 拍照/倒计时拍照 |
+| `ui_cam_intent_pb_prev / pb_next / pb_delete` | 回放翻页/删除 |
+| `ui_cam_intent_usb_mode_select` | USB 模式选择（弹窗确认后） |
+| `ui_cam_intent_cfg_update(cfg_id, value)` | 配置更新（设置页每项修改后发布） |
+| `ui_cam_mode() / ui_cam_last_shoot_mode() / ui_cam_is_recording()` | 当前模式/进入前拍摄模式/录制中（UI 线程查询） |
+| `ui_cam_on_biz()` / `ui_cam_tick_1hz()` | 回执分发（ui_main 调用）/ 1Hz 录制时长累计 |
+
+屏保/休眠态下意图接口自动丢弃（按键仅唤醒，由状态机处理原始 KEY 事件）。
 
 ---
 
@@ -230,12 +254,12 @@ int (*)(uint8_t *pData, uint32_t size);   /* pData=整帧240x320 RGB565, size=15
 | 钩子 | 位置 | 样机默认 | 真机实现 |
 |---|---|---|---|
 | LCD 整帧送显 | `ui_main_cfg_t.lcd_flush` | 打印占位 | 接底层 `Lcd_SendFrame(pData,size)` |
-| 物理按键读取 | `ui_key_scan_hw()`（弱函数，`ui_input_key.c`） | 返回无键 | 读 GPIO/ADC 返回 `UI_KEY_*` |
+| 物理按键读取 | `SystemCtrl/input_key_ctrl.c` 的 `key_read_hw()` | 读 IPC 三键 | 读 GPIO/ADC，映射 `EVENTHUB_KEY_*` |
 | 触摸屏 | pointer indev（`ui_input.c`，休眠） | 无触摸硬件 | 触摸驱动投递 `UI_EVT_POINT`（见第 8 章） |
 | YUV→RGB | `ui_video_set_yuv2rgb()` | 内置软转 | 海思 VGS/IVE 硬转 |
 | VDEC/VENC | `ui_video_set_codec()` | 无 | 录像/抓拍/延时接 SnapShot 及编码 |
-| 相机动作 | `ui_cam_set_ops()`（`ui_cam.h`） | 桩（仅改状态+toast） | 真实开始/停止录像、拍照等 |
-| 设置读写/生效 | `ui_setting_set_ops()`（`ui_setting.h`） | 默认值 | 持久化 + 下发 ISP/编码 + 格式化/恢复出厂/配网 |
+| 相机动作 | 状态机/HSM 裁决（`ui_cam_intent_*` 发布意图） | UI 只发布意图 | 业务层在 HSM 的 Enter/Exit 占位处实现起停录像/拍照 |
+| 设置读写/生效 | `ui_setting` 发布 `USH_CFG_UPDATE` 意图 | 状态机只写内存 | 业务层持久化 + 下发 ISP/编码；格式化/恢复出厂/配网待接 |
 | 回放文件源 | `ui_pb_set_source()`（`ui_page_playback.c`） | 假数据 | 接 SnapShot/录像文件管理 |
 
 ---
@@ -305,9 +329,14 @@ make libui install PRODUCT_TYPE=P3MU
 
 ---
 
-## 10. 业务与页面导航
+## 10. 业务与页面导航（状态机回执驱动）
 
 工作模式（`ui_work_mode_t`）：录像(默认)/拍照/延时摄影/回放/设置。
+
+**UI 不做业务决策**：页面把用户操作翻译为 USH 意图（`ui_cam_intent_*` →
+eventhub 0x08 域），状态机（HSM）裁决后回发 0x01 SYS 回执；
+`ui_cam_on_biz()` 按回执驱动页面栈导航与刷新。意图被拒
+（`SYS_OP_REJECTED`）时页面保持现状，仅日志告警。
 
 **3 键布局（上/下/确认，无实体返回键）**：
 
@@ -315,17 +344,22 @@ make libui install PRODUCT_TYPE=P3MU
       ┌──────────── 预览页 (PREVIEW) ───────────────┐
       │  OK=快门/录制   ▲▼=循环切 5 个模式            │
       └───────┬───────────────────┬─────────────────┘
-        切到回放(▲▼)         切到设置(▲▼)
-              ▼                   ▼
-      回放 (PLAYBACK) ◄─返回─┐ 设置 (SETTING) ◄─返回─┘
+      MODE_SELECT意图(回放)    MODE_SELECT意图(设置)
+              ▼                   ▼              页面跳转由 HSM
+      回放 (PLAYBACK) ◄─返回─┐ 设置 (SETTING) ◄─返回─┘   STATE_CHANGED 回执驱动
               │              │        │
-              └──[屏幕"返回"按钮]──┘ 回到预览并恢复拍摄模式
+              └──[屏幕"返回"按钮]──┘ PAGE_BACK 意图 → 恢复拍摄模式回预览
 ```
 
-- 预览页 ▲▼ 在全部 5 个模式间循环：切到"回放/设置"时自动进入对应页面；页面内 UP/DOWN/OK 走 LVGL 焦点组导航。
-- **页面退出**：无实体返回键，统一用屏幕右上角"返回"按钮（设置页/回放页），点击后 `ui_cam_mode_back()` 恢复进入前的拍摄模式并回预览。
-- 模式菜单页 (MENU) 保留注册（当前 3 键布局下无入口，页面与钩子保留备用）；选中项即退出。
-- 预览页 1Hz 定时器驱动 `ui_cam_tick_1hz()`：累加录制时长、递减剩余容量、广播给状态栏。
+- 预览页 ▲▼ 循环发布 `USH_MODE_SELECT`（全部 5 个模式）；切到回放/设置时由
+  HSM 状态回执自动进入对应页面；页面内 UP/DOWN/OK 走 LVGL 焦点组导航。
+- **页面退出**：无实体返回键，统一用屏幕右上角"返回"按钮（设置页/回放页），
+  点击后发布 `USH_PAGE_BACK` 意图（携带进入前拍摄模式），HSM 恢复模式并回
+  状态回执驱动返回预览。
+- 模式菜单页 (MENU) 保留注册（当前 3 键布局下无入口，页面与钩子保留备用）；
+  选中项发布切模式意图。
+- 预览页 1Hz 定时器驱动 `ui_cam_tick_1hz()`：累加录制时长、广播给状态栏。
+- 屏保/休眠期间 UI 不发布业务意图（按键仅用于唤醒，HSM 处理原始 KEY 事件）。
 
 ---
 
@@ -352,6 +386,19 @@ make libui install PRODUCT_TYPE=P3MU
 - ✅ pointer indev 保留并休眠，作为真机触摸屏接入点：触摸驱动投递 `UI_EVT_POINT` 即生效，页面零改动（README 第 8 章）。
 - ✅ `ui_integration_example.c` 示例同步改为触摸预留写法。
 - ✅ `libui.a` 重建 + 链接自检通过（my_gui 无 `ui_input_app_on_json` 调用点，无需改动主程序）。
+
+### 2026-12-07（事件输入 × UI × 状态机全量整合）
+
+- ✅ 按键硬件源独立到 `SystemCtrl/input_key_ctrl.c`（扫描/消抖/长按 → eventhub
+  0x02 KEY 域）；`ui_input_key.c` 改为 eventhub 订阅桥，删除扫描线程与弱函数。
+- ✅ 新增 eventhub 0x08 USH 用户意图域（模式/快门/回放/USB/配置合并为 CFG_UPDATE/
+  用户活动），SYS 域增补 MODE_CHANGED / CFG_CHANGED / OP_REJECTED 回执。
+- ✅ `ui_cam.c` 重写为瘦控制器：发布 USH 意图 + 订阅状态回执；页面栈导航由
+  `SYS_STATE_CHANGED` 回执驱动；删除 UI 内部模式/录制状态机与 `ui_cam_ops_t`。
+- ✅ 四个页面（preview/menu/playback/setting）按键改为发布 USH 意图，
+  返回按钮发布 `USH_PAGE_BACK`（携带进入前拍摄模式）。
+- ✅ 屏保/休眠期间意图自动丢弃（按键仅唤醒，HSM 消费原始 KEY 事件）。
+- ✅ 全量交叉编译 + xrscam 链接安装通过。
 
 ### 2026-11-21（3 键布局改造）
 

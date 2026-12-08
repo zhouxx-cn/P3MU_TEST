@@ -34,6 +34,9 @@ static const eventhub_event_desc_t g_event_table[] = {
     {EVENTHUB_EV_SYS_BATTERY_LOW, "sys.battery_low"},
     {EVENTHUB_EV_SYS_OVER_TEMP, "sys.over_temp"},
     {EVENTHUB_EV_SYS_STATE_CHANGED, "sys.state_changed"},
+    {EVENTHUB_EV_SYS_MODE_CHANGED, "sys.mode_changed"},
+    {EVENTHUB_EV_SYS_CFG_CHANGED, "sys.cfg_changed"},
+    {EVENTHUB_EV_SYS_OP_REJECTED, "sys.op_rejected"},
 
     /* 物理按键 */
     {EVENTHUB_EV_KEY_PRESSED, "key.pressed"},
@@ -70,6 +73,21 @@ static const eventhub_event_desc_t g_event_table[] = {
     {EVENTHUB_EV_NET_TYPE_CHANGED, "net.type_changed"},
     {EVENTHUB_EV_BT_STATE_CHANGED, "bt.state_changed"},
     {EVENTHUB_EV_BT_RECV_DATA, "bt.recv_data"},
+
+    /* 用户意图（UI → HSM 单向） */
+    {EVENTHUB_EV_USH_MODE_SELECT, "ush.mode_select"},
+    {EVENTHUB_EV_USH_PAGE_BACK, "ush.page_back"},
+    {EVENTHUB_EV_USH_REC_START, "ush.rec_start"},
+    {EVENTHUB_EV_USH_REC_STOP, "ush.rec_stop"},
+    {EVENTHUB_EV_USH_PHOTO_SNAP, "ush.photo_snap"},
+    {EVENTHUB_EV_USH_PHOTO_DELAY, "ush.photo_delay"},
+    {EVENTHUB_EV_USH_PHOTO_DELAY_CANCEL, "ush.photo_delay_cancel"},
+    {EVENTHUB_EV_USH_PB_PREV, "ush.pb_prev"},
+    {EVENTHUB_EV_USH_PB_NEXT, "ush.pb_next"},
+    {EVENTHUB_EV_USH_PB_DELETE, "ush.pb_delete"},
+    {EVENTHUB_EV_USH_USB_MODE_SELECT, "ush.usb_mode_select"},
+    {EVENTHUB_EV_USH_CFG_UPDATE, "ush.cfg_update"},
+    {EVENTHUB_EV_USH_USER_ACTIVITY, "ush.user_activity"},
 
     /* 界面 */
     {EVENTHUB_EV_UI_REFRESH, "ui.refresh"},

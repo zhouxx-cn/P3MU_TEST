@@ -21,9 +21,11 @@
 
 #include "common_pub.h"
 #include "global_macro.h"
-#include "thumcam_hsm_internal.h"
+#include "hsm_internal.h"
 #include "hsm_event.h"
 #include "thumcam_hsm.h"
+#include "eventhub.h"
+#include "eventhub_events.h"
 
 /* 定时器轮询 tick 周期（毫秒）：派发线程无事件时的最大等待时长 */
 #define HFSM_TICK_MS 200
@@ -35,11 +37,18 @@
 #define HFSM_DEFAULT_AUTOOFF_MS 0
 #define HFSM_DEFAULT_DELAY_PHOTO_S 3
 
-static thumcam_hfsm_t g_hfsm = {
+thumcam_hfsm_t g_hfsm = {
     .saver_ms = HFSM_DEFAULT_SAVER_MS,
     .sleep_ms = HFSM_DEFAULT_SLEEP_MS,
     .autooff_ms = HFSM_DEFAULT_AUTOOFF_MS,
     .delay_photo_sec = HFSM_DEFAULT_DELAY_PHOTO_S,
+    .work_mode = THUMCAM_MODE_RECORD,
+    .cfg_values =
+        {
+            [EVENTHUB_CFG_AUDIO] = 1,
+            [EVENTHUB_CFG_WATERMARK] = 1,
+            [EVENTHUB_CFG_SAVER_TIMEOUT] = HFSM_DEFAULT_SAVER_MS / 1000,
+        },
     .q_lock = PTHREAD_MUTEX_INITIALIZER,
     .q_cond = PTHREAD_COND_INITIALIZER,
     .init_cond = PTHREAD_COND_INITIALIZER,
@@ -90,6 +99,18 @@ static void publish_state_snapshot(void)
     hsm_saved_store(g_hfsm.super.saved);
 }
 
+/* 向 eventhub 发布状态变化（UI 订阅回执刷新界面）。
+ * 在派发线程上下文调用；eventhub 回调期间不持内部锁，允许此处再发布。 */
+static void publish_state_changed(const hsm_t *to)
+{
+    const char *name = (to != NULL) ? to->name : "NULL";
+    int ret = eventhub_publish_simple(EVENTHUB_EV_SYS_STATE_CHANGED, 0, 0, name, (uint32_t)strlen(name) + 1);
+    if (ret != EVENTHUB_OK)
+    {
+        HSM_WARN("publish state_changed(%s) failed: %d", name, ret);
+    }
+}
+
 /* 状态切换通知：必须在事件派发完成之后调用。
  * 这样回调触发的时刻，目标状态的 ENTRY 已经执行完毕、旧状态的 EXIT 已经收尾，
  * 业务层/UI 在回调里查询到的状态与实际硬件动作是一致的。
@@ -108,6 +129,9 @@ static void notify_state_change(const hsm_t *before, const hsm_t *after)
 
     HSM_WARN("state: %s -> %s", before ? before->name : "NULL", after ? after->name : "NULL");
 
+    /* 反向发布：UI 等订阅方经 eventhub 收到状态回执后刷新界面 */
+    publish_state_changed(after);
+
     pthread_mutex_lock(&g_hfsm.state_lock);
     cb = g_hfsm.user_cb;
     pthread_mutex_unlock(&g_hfsm.state_lock);
@@ -119,32 +143,30 @@ static void notify_state_change(const hsm_t *before, const hsm_t *after)
 }
 
 /* 用户活动类事件：派发时自动重置超时计时器。
- * 覆盖所有"用户/外部主动操作"，包括硬件插拔与业务层的停止录像通知，
+ * 覆盖所有"用户/外部主动操作"，包括原始按键（经 USER_ACTIVITY）与硬件插拔，
  * 漏掉任何一个都会让对应的超时定时器一直保持"已触发"状态而不再重新武装。 */
 static bool is_user_activity(int sig)
 {
     switch (sig)
     {
-    case MSG_POWER_KEY_SHORT:
-    case MSG_POWER_KEY_LONG:
-    case MSG_REC_KEY:
-    case MSG_PHOTO_KEY:
-    case MSG_PHOTO_DELAY:
-    case MSG_PLAYBACK_KEY:
-    case MSG_SETTING_KEY:
-    case MSG_MODE_KEY:
-    case MSG_TOUCH_NEXT:
-    case MSG_TOUCH_PREV:
-    case MSG_TOUCH_DELETE:
-    case MSG_TOUCH_BACK:
-    case MSG_USB_MODE_SELECT:
-    case MSG_REMOTE_REC_START:
-    case MSG_REMOTE_REC_STOP:
-    case MSG_REMOTE_SNAP:
-    case MSG_REMOTE_PREVIEW:
+    case MSG_USER_ACTIVITY:
+    case MSG_KEY_POWER_SHORT:
+    case MSG_KEY_POWER_LONG:
+    case MSG_MODE_SELECT:
+    case MSG_PAGE_BACK:
+    case MSG_REC_START:
     case MSG_REC_STOP:
+    case MSG_PHOTO_SNAP:
+    case MSG_PHOTO_DELAY:
+    case MSG_PHOTO_DELAY_CANCEL:
+    case MSG_PB_PREV:
+    case MSG_PB_NEXT:
+    case MSG_PB_DELETE:
+    case MSG_USB_MODE_SELECT:
+    case MSG_CFG_UPDATE:
     case MSG_USB_INSERT:
     case MSG_USB_REMOVE:
+    case MSG_SD_REMOVE:
         return true;
     default:
         return false;
@@ -409,6 +431,38 @@ void ThumCam_HSM_SetTimeouts(int saver_ms, int sleep_ms, int autooff_ms)
     pthread_mutex_unlock(&g_hfsm.q_lock);
 }
 
+void ThumCam_HSM_GetTimeouts(int *saver_ms, int *sleep_ms, int *autooff_ms)
+{
+    pthread_mutex_lock(&g_hfsm.q_lock);
+    if (saver_ms)
+    {
+        *saver_ms = g_hfsm.saver_ms;
+    }
+    if (sleep_ms)
+    {
+        *sleep_ms = g_hfsm.sleep_ms;
+    }
+    if (autooff_ms)
+    {
+        *autooff_ms = g_hfsm.autooff_ms;
+    }
+    pthread_mutex_unlock(&g_hfsm.q_lock);
+}
+
+int ThumCam_HSM_GetConfig(int cfg_id)
+{
+    int value = 0;
+
+    if (cfg_id < 0 || cfg_id >= EVENTHUB_CFG_ID_MAX)
+    {
+        return 0;
+    }
+    pthread_mutex_lock(&g_hfsm.q_lock);
+    value = g_hfsm.cfg_values[cfg_id];
+    pthread_mutex_unlock(&g_hfsm.q_lock);
+    return value;
+}
+
 void ThumCam_HSM_SetDelayPhotoSeconds(int seconds)
 {
     if (seconds <= 0)
@@ -459,4 +513,134 @@ bool ThumCam_HSM_IsInState(const hsm_t *state)
         return true;
     }
     return (sv != NULL) && ((sv == state) || hsm_is_child(state, sv));
+}
+
+/* ============================ 诊断信息输出（RShell hsminfo） ============================ */
+
+/* 工作模式名（下标与 thumcam_work_mode_e 对齐） */
+static const char *const s_dump_mode_names[] = {"RECORD", "PHOTO", "TIMELAPSE", "PLAYBACK", "SETTING"};
+
+/* 配置项名（下标与 EVENTHUB_CFG_* 对齐） */
+static const char *const s_dump_cfg_names[] = {"RESOLUTION", "LOOP_RECORD",   "WDR",          "FLIP",
+                                               "IR_NIGHT",   "AUDIO",         "WATERMARK",    "WIFI_ON",
+                                               "LANGUAGE",   "SAVER_TIMEOUT", "AUTO_POWEROFF"};
+
+/* 安全追加字符串到行缓冲（无动态格式目标，规避截断告警） */
+static void dump_append(char *buf, size_t size, size_t *len, const char *txt)
+{
+    size_t tl = strlen(txt);
+
+    if (*len + tl >= size)
+    {
+        tl = size - *len - 1;
+    }
+    memcpy(buf + *len, txt, tl);
+    *len += tl;
+    buf[*len] = '\0';
+}
+
+/* 追加 "名称=值" 项 */
+static void dump_append_kv(char *buf, size_t size, size_t *len, const char *name, int value)
+{
+    char tmp[16];
+
+    snprintf(tmp, sizeof(tmp), "%d", value); /* int 最长 11 字符，16 必容纳 */
+    dump_append(buf, size, len, name);
+    dump_append(buf, size, len, "=");
+    dump_append(buf, size, len, tmp);
+}
+
+/* 格式化输出一行：print 非空调用方格式化（如 RShell 控制台），否则走模块日志 */
+static void dump_line(thumcam_info_print_cb print, const char *fmt, ...)
+{
+    char buf[256];
+    va_list ap;
+
+    va_start(ap, fmt);
+    if (print != NULL)
+    {
+        print(fmt, ap);
+    }
+    else
+    {
+        vsnprintf(buf, sizeof(buf), fmt, ap);
+        HSM_WARN("%s", buf);
+    }
+    va_end(ap);
+}
+
+void ThumCam_HSM_DumpInfo(thumcam_info_print_cb print)
+{
+    static const struct
+    {
+        const char *name;
+        const hsm_t *state;
+    } k_groups[] = {
+        {"IDLE_PREVIEW", &idle_preview_state}, {"SYS_WORKING", &working_state},
+        {"REC_GROUP", &rec_group_state},       {"PHOTO_GROUP", &photo_group_state},
+        {"PLAYBACK", &playback_state},         {"SETTING_MENU", &setting_menu_state},
+        {"SCREEN_SAVER", &screen_saver_state}, {"SYS_SLEEP", &sys_sleep_state},
+        {"USB_GROUP", &usb_group_state},       {"POWER_OFF", &power_off_state},
+        {"PRODUCT_TEST", &product_test_state},
+    };
+    char line[256];
+    size_t len;
+    unsigned i;
+    bool started, running;
+    int q_count, mode, saver_ms, sleep_ms, autooff_ms, delay_sec;
+    int cfg[EVENTHUB_CFG_ID_MAX];
+    const hsm_t *leaf;
+    const hsm_t *saved;
+
+    /* q_lock 保护的数据一次取齐 */
+    pthread_mutex_lock(&g_hfsm.q_lock);
+    started = g_hfsm.started;
+    running = g_hfsm.running;
+    q_count = g_hfsm.q_count;
+    mode = g_hfsm.work_mode;
+    saver_ms = g_hfsm.saver_ms;
+    sleep_ms = g_hfsm.sleep_ms;
+    autooff_ms = g_hfsm.autooff_ms;
+    delay_sec = g_hfsm.delay_photo_sec;
+    memcpy(cfg, g_hfsm.cfg_values, sizeof(cfg));
+    pthread_mutex_unlock(&g_hfsm.q_lock);
+
+    /* state_lock 保护的状态快照一次取齐 */
+    pthread_mutex_lock(&g_hfsm.state_lock);
+    leaf = g_hfsm.last_state;
+    saved = g_hfsm.last_saved;
+    pthread_mutex_unlock(&g_hfsm.state_lock);
+
+    dump_line(print, "================ HSM info ================");
+    dump_line(print, "started=%d running=%d queue=%d/%d", (int)started, (int)running, q_count, HFSM_QUEUE_DEPTH);
+    dump_line(print, "state: %s | saved(overlay): %s", (leaf != NULL) ? leaf->name : "NULL",
+              (saved != NULL) ? saved->name : "-");
+
+    /* 所属状态组（叠加期间业务组经 IsInState 的叠加感知仍为 true） */
+    len = 0;
+    line[0] = '\0';
+    for (i = 0; i < sizeof(k_groups) / sizeof(k_groups[0]); i++)
+    {
+        if (ThumCam_HSM_IsInState(k_groups[i].state))
+        {
+            dump_append(line, sizeof(line), &len, (len > 0) ? "/ " : "");
+            dump_append(line, sizeof(line), &len, k_groups[i].name);
+        }
+    }
+    dump_line(print, "in: %s", line);
+
+    dump_line(print, "work_mode: %s(%d)", ((mode >= 0) && (mode < THUMCAM_MODE_MAX)) ? s_dump_mode_names[mode] : "?",
+              mode);
+    dump_line(print, "timers(ms): saver=%d sleep=%d autooff=%d | delay_photo=%ds", saver_ms, sleep_ms, autooff_ms,
+              delay_sec);
+
+    len = 0;
+    line[0] = '\0';
+    for (i = 0; i < EVENTHUB_CFG_ID_MAX; i++)
+    {
+        dump_append(line, sizeof(line), &len, (len > 0) ? " " : "");
+        dump_append_kv(line, sizeof(line), &len, s_dump_cfg_names[i], cfg[i]);
+    }
+    dump_line(print, "cfg: %s", line);
+    dump_line(print, "==========================================");
 }

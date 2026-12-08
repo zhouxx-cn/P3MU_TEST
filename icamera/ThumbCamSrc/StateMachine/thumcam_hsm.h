@@ -2,12 +2,16 @@
  * @file    thumcam_hsm.h
  * @brief   拇指相机整机层次化状态机（HFSM）公共接口
  *
- * 架构分层原则：
- *   1. 按键 / LVGL GUI / APP 远程协议 / 硬件检测线程 只负责产生事件，
- *      通过 ThumCam_HSM_PostEvent() 投递消息；
- *   2. 状态机变更状态后，通过 ThumCam_HSM_RegisterStateChangeCb() 注册的
- *      回调通知 GUI 刷新界面；
- *   3. 状态机不直接调用 UI 和媒体驱动。硬件/媒体动作在 Enter/Exit 回调里
+ * 架构分层原则（新事件架构，见 doc/UI和HSM通信架构.md）：
+ *   1. 所有输入统一经 eventhub 汇聚：按键源（input_key_ctrl）发布 0x02 KEY 域、
+ *      UI 消费后发布 0x08 USH 意图域、硬件检测发布 0x04/0x07 等域；
+ *   2. hsm_event.c（本模块内）是 eventhub → HSM 的唯一桥：把意图/硬件事件
+ *      翻译为 MSG_* 经 ThumCam_HSM_PostEvent() 入队，状态机单点裁决；
+ *   3. 状态机反向只发布事件：状态切换发布 EVENTHUB_EV_SYS_STATE_CHANGED、
+ *      模式变化发布 SYS_MODE_CHANGED（内部 hsm_set_work_mode）、
+ *      配置变化发布 SYS_CFG_CHANGED、拒绝意图发布 SYS_OP_REJECTED，
+ *      UI 订阅回执刷新界面；
+ *   4. 状态机不直接调用 UI 和媒体驱动。硬件/媒体动作在 Enter/Exit 回调里
  *      只写占位注释（TODO(业务层)），由上层业务实现。
  *
  * 线程模型：
@@ -23,6 +27,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include <stdarg.h>
 #include <pthread.h>
 
 #include "hsm.h"
@@ -40,31 +45,36 @@ extern "C"
 
 /* ==================================================================================
  * 消息 ID 定义（用户自定义信号，必须大于 HSM_DEF_SIG）
+ *
+ * 事件流（见 doc/UI和HSM通信架构.md，新架构）：
+ *   按键/触摸 → input_key_ctrl/SystemCtrl → eventhub(0x02 KEY 域)
+ *     → UI 订阅（焦点导航/弹窗拦截）→ 消费后发布 eventhub(0x08 USH 意图域)
+ *     → hsm_event.c 桥接翻译为 MSG_* → 本状态机裁决；
+ *   状态机裁决结果经 notify_state_change / hsm_set_work_mode（内部，见 hsm_internal.h）反向发布
+ *   eventhub(0x01 SYS 域)，UI 订阅回执刷新界面。
  * ================================================================================== */
 typedef enum
 {
-    /* ---- 物理按键（GPIO 按键检测线程产生） ---- */
-    MSG_POWER_KEY_SHORT = HSM_DEF_SIG + 1, /* 电源键短按：开机/休眠唤醒 */
-    MSG_POWER_KEY_LONG,                    /* 电源键长按：关机 */
-    MSG_REC_KEY,                           /* 录像键：预览态=开始录像；录像态=停止录像 */
-    MSG_PHOTO_KEY,                         /* 拍照键：预览态=单拍；倒计时拍照中=取消 */
-    MSG_PHOTO_DELAY,                       /* 触发倒计时拍照（GUI/APP/长按拍照键产生） */
-    MSG_PLAYBACK_KEY,                      /* 回放键 */
-    MSG_SETTING_KEY,                       /* 设置键 */
-    MSG_MODE_KEY,                          /* 模式键：录像家族内循环切换 普通/延时/慢动作 */
+    /* ---- 用户意图（hsm_event.c 从 eventhub USH 域翻译；与 UI-HSM-事件全量清单对齐） ---- */
+    MSG_MODE_SELECT = HSM_DEF_SIG + 1, /* 切换工作模式（param = thumcam_work_mode_e 值） */
+    MSG_PAGE_BACK,                     /* 页面返回（param = 恢复的拍摄模式 thumcam_work_mode_e 值） */
+    MSG_REC_START,                     /* 开始录像（param = thumcam_rec_submode_e 值，统一入口） */
+    MSG_REC_STOP,                      /* 停止录像 */
+    MSG_PHOTO_SNAP,                    /* 拍照单拍 */
+    MSG_PHOTO_DELAY,                   /* 倒计时拍照（param = 秒，0 表示用已配置值） */
+    MSG_PHOTO_DELAY_CANCEL,            /* 取消倒计时拍照 */
+    MSG_PB_PREV,                       /* 回放上一个文件 */
+    MSG_PB_NEXT,                       /* 回放下一个文件 */
+    MSG_PB_DELETE,                     /* 回放删除文件（param = 文件序号） */
+    MSG_USB_MODE_SELECT,               /* USB 模式选择（param = thumcam_usb_mode_e 值） */
+    MSG_CFG_UPDATE,                    /* 配置更新（param = (cfg_id << 16) | value，
+                                          cfg_id 见 eventhub_events.h 的 EVENTHUB_CFG_*） */
+    MSG_USER_ACTIVITY,                 /* 用户活动：重置计时器；屏保/休眠态作为唤醒源 */
 
-    /* ---- 触摸屏（LVGL GUI 事件回调产生） ---- */
-    MSG_TOUCH_NEXT,      /* 回放：下一个（循环翻页） */
-    MSG_TOUCH_PREV,      /* 回放：上一个（循环翻页） */
-    MSG_TOUCH_DELETE,    /* 回放：删除文件 */
-    MSG_TOUCH_BACK,      /* 触摸返回 */
-    MSG_USB_MODE_SELECT, /* USB 模式选择（param = thumcam_usb_mode_e 值） */
-
-    /* ---- APP 远程指令（WiFi AP 模式协议线程产生） ---- */
-    MSG_REMOTE_REC_START, /* APP 远程开始录像 */
-    MSG_REMOTE_REC_STOP,  /* APP 远程停止录像 */
-    MSG_REMOTE_SNAP,      /* APP 远程抓拍 */
-    MSG_REMOTE_PREVIEW,   /* APP 远程请求实时预览 */
+    /* ---- 原始电源键（input_key_ctrl → eventhub KEY 域 → hsm_event.c；
+     *      电源键无 UI 上下文（关机/开机），不经过 UI 翻译） ---- */
+    MSG_KEY_POWER_SHORT, /* 电源键短按（释放时确认）：开机 / WORKING 态亮熄屏切换 */
+    MSG_KEY_POWER_LONG,  /* 电源键长按：关机 */
 
     /* ---- 系统定时器（HFSM 内部定时器产生，见 ThumCam_HSM_SetTimeouts） ---- */
     MSG_SAVER_TIMEOUT,    /* 屏保超时：任意业务状态可进屏保（只关背光） */
@@ -72,26 +82,38 @@ typedef enum
     MSG_AUTO_POWEROFF,    /* 自动关机超时 */
     MSG_DELAY_PHOTO_TICK, /* 倒计时拍照 tick（仅 PHOTO_DELAY 态收到） */
 
-    /* ---- 硬件中断 / 检测线程 ---- */
+    /* ---- 硬件/外设（hsm_event.c 从 eventhub SYS/STORAGE/DEVICE 域翻译） ---- */
     MSG_USB_INSERT, /* USB 插入 */
     MSG_USB_REMOVE, /* USB 拔出 */
     MSG_SD_REMOVE,  /* SD 卡拔出 */
     MSG_BAT_LOW,    /* 低电量告警 */
     MSG_OVER_TEMP,  /* 过热保护 */
 
-    /* ---- 内部业务完成通知（媒体线程产生） ---- */
+    /* ---- 业务完成（hsm_event.c 从 eventhub MEDIA 域翻译） ---- */
     MSG_PHOTO_DONE,        /* 抓拍完成（param 无） */
     MSG_REC_SEGMENT_DONE,  /* 分段录像：当前段写完 */
-    MSG_REC_STOP,          /* 录像停止指令（业务层备用入口，等价录像键） */
     MSG_PRODUCT_TEST_EXIT, /* 产测退出指令 */
-
-    /* ---- 网络事件 ---- */
-    MSG_WIFI_CONNECTED,    /* WiFi 已连接（param = ssid 指针） */
-    MSG_WIFI_DISCONNECTED, /* WiFi 已断开 */
-    MSG_WIFI_MODE_CHANGED, /* WiFi 模式变化（param = 模式值） */
-    MSG_NET_TYPE_CHANGED,  /* 网络通道变化（param = net_type_e 值） */
-    MSG_ETH_LINK_CHANGED,  /* 有线链路变化（param = 0 断 / 1 通，仅产测） */
 } thumcam_msg_e;
+
+/* 工作模式（与 eventhub_events.h 的 EVENTHUB_WORK_MODE_*、
+ * UI 的 ui_work_mode_t 数值严格对齐，三方不得单独调整） */
+typedef enum
+{
+    THUMCAM_MODE_RECORD = 0, /* 录像模式（默认） */
+    THUMCAM_MODE_PHOTO,      /* 拍照模式 */
+    THUMCAM_MODE_TIMELAPSE,  /* 延时摄影模式 */
+    THUMCAM_MODE_PLAYBACK,   /* 回放模式 */
+    THUMCAM_MODE_SETTING,    /* 设置模式 */
+    THUMCAM_MODE_MAX,
+} thumcam_work_mode_e;
+
+/* 录像子模式（MSG_REC_START 的 param；与 EVENTHUB_REC_MODE_* 对齐） */
+typedef enum
+{
+    THUMCAM_REC_SUB_NORMAL = 0, /* 普通录像 */
+    THUMCAM_REC_SUB_TIMELAPSE,  /* 延时缩时录像 */
+    THUMCAM_REC_SUB_SLOW,       /* 慢动作录像 */
+} thumcam_rec_submode_e;
 
 /* USB 工作模式（MSG_USB_MODE_SELECT 的 param 使用） */
 typedef enum
@@ -102,7 +124,7 @@ typedef enum
 } thumcam_usb_mode_e;
 
 /* ==================================================================================
- * 状态对象声明（实现在 thumcam_states.c，层级见同目录 README.md）
+ * 状态对象声明（实现在 hsm_states_*.c，层级见同目录 README.md）
  * ================================================================================== */
 extern const hsm_t top_state; /* hsm 框架内置根状态，勿修改 */
 
@@ -183,6 +205,12 @@ void ThumCam_HSM_NotifyActivity(void);
 void ThumCam_HSM_SetTimeouts(int saver_ms, int sleep_ms, int autooff_ms);
 
 /**
+ * @brief  读取系统定时器当前超时配置（毫秒，0 = 禁用）
+ * @note   MSG_CFG_UPDATE 更新 SAVER_TIMEOUT / AUTO_POWEROFF 后其余项保持原值时使用
+ */
+void ThumCam_HSM_GetTimeouts(int *saver_ms, int *sleep_ms, int *autooff_ms);
+
+/**
  * @brief  设置倒计时拍照秒数（PHOTO_DELAY 态进入时读取），默认 3 秒
  */
 void ThumCam_HSM_SetDelayPhotoSeconds(int seconds);
@@ -198,6 +226,13 @@ int ThumCam_HSM_GetDelayPhotoSeconds(void);
 void ThumCam_HSM_RegisterStateChangeCb(thumcam_state_change_cb cb);
 
 /**
+ * @brief  读取配置项当前值（线程安全；配置由 MSG_CFG_UPDATE 驱动，
+ *         cfg_id 见 eventhub_events.h 的 EVENTHUB_CFG_*）
+ * @return 配置值；cfg_id 越界返回 0
+ */
+int ThumCam_HSM_GetConfig(int cfg_id);
+
+/**
  * @brief  获取当前状态名（线程安全，读快照；未启动返回 "none"）
  */
 const char *ThumCam_HSM_GetStateName(void);
@@ -208,6 +243,18 @@ const char *ThumCam_HSM_GetStateName(void);
  * @example ThumCam_HSM_IsInState(&rec_group_state) —— 判断"是否正在录像家族"
  */
 bool ThumCam_HSM_IsInState(const hsm_t *state);
+
+/** @brief 诊断信息打印回调（格式串 + va_list，由调用方格式化输出；
+ *         RShell 的 hsminfo 命令用 OPEN 通道转发到控制台） */
+typedef void (*thumcam_info_print_cb)(const char *fmt, va_list ap);
+
+/**
+ * @brief  输出状态机诊断信息：运行状态/当前状态与叠加态/工作模式/
+ *         系统定时器/配置表/消息队列水位（RShell `hsminfo` 命令入口）
+ * @param  print 打印回调；传 NULL 时经模块日志（LOG_MODULE_HSM）输出
+ * @note   线程安全：全部经锁保护字段与状态快照读取，可在任意线程调用
+ */
+void ThumCam_HSM_DumpInfo(thumcam_info_print_cb print);
 
 #ifdef __cplusplus
 }

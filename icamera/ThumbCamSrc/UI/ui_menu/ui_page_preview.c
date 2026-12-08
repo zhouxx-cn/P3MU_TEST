@@ -5,9 +5,10 @@
  * @details
  *  - 视频由 ui_video 画在底层，本页只放"浮层 UI"：中心快门提示、延时倒计时、
  *    底部操作提示；本页背景透明，完全露出视频。
- *  - 交互：OK=快门/录制开关（按模式）；UP/DOWN=切换模式；BACK=进入模式菜单。
+ *  - 交互：OK=快门/录制开关（按模式发布 USH 意图）；UP/DOWN=发布切模式意图，
+ *    页面跳转由状态机状态回执驱动（ui_cam_on_biz 导航）。
  *  - 拍照定格动画：OK 拍照时做一次白闪 + 缩放，模拟快门。
- *  - 1Hz 定时器驱动 ui_cam_tick_1hz（录制时长/容量）。
+ *  - 1Hz 定时器驱动 ui_cam_tick_1hz（录制时长累计）。
  */
 #include "ui_page.h"
 #include "ui_cam.h"
@@ -16,6 +17,7 @@
 #include "ui_theme.h"
 #include "ui_menu.h"
 #include "ui_lang.h"
+#include "eventhub_events.h"
 #include <stdio.h>
 
 static ui_page_t s_page;
@@ -156,6 +158,18 @@ static void preview_on_hide(ui_page_t *self)
 static int preview_on_event(ui_page_t *self, const ui_event_t *evt)
 {
     UI_UNUSED(self);
+
+    /* 业务回执：模式变化 → 刷新提示文案 */
+    if (evt->type == UI_EVT_BIZ)
+    {
+        if (evt->u.biz.type == UI_BIZ_MODE)
+        {
+            refresh_hint();
+            return 1;
+        }
+        return 0;
+    }
+
     if (evt->type != UI_EVT_KEY || evt->u.key.act != UI_KEY_ACT_PRESS)
     {
         return 0;
@@ -164,17 +178,25 @@ static int preview_on_event(ui_page_t *self, const ui_event_t *evt)
     switch (evt->u.key.code)
     {
     case UI_KEY_OK:
+        /* OK=快门：按当前模式发布意图，录制状态由 MEDIA 回执驱动 */
         switch (ui_cam_mode())
         {
         case UI_MODE_RECORD:
-            ui_cam_toggle_record();
+        case UI_MODE_TIMELAPSE:
+            if (ui_cam_is_recording())
+            {
+                ui_cam_intent_rec_stop();
+            }
+            else
+            {
+                /* 统一录像入口：录像模式 0 普通 / 延时模式 1 缩时 */
+                ui_cam_intent_rec_start(ui_cam_mode() == UI_MODE_TIMELAPSE ? EVENTHUB_REC_MODE_TIMELAPSE
+                                                                           : EVENTHUB_REC_MODE_NORMAL);
+            }
             break;
         case UI_MODE_PHOTO:
             do_shutter_flash();
-            ui_cam_snap();
-            break;
-        case UI_MODE_TIMELAPSE:
-            ui_cam_toggle_timelapse(3); /* 样机默认 3s 间隔 */
+            ui_cam_intent_photo_snap();
             break;
         default:
             break;
@@ -184,7 +206,7 @@ static int preview_on_event(ui_page_t *self, const ui_event_t *evt)
     case UI_KEY_UP:
     case UI_KEY_DOWN:
         /* 3 键布局：上/下（左/右）键循环切换全部 5 个模式；
-         * 切到回放/设置时直接进入对应页面，返回时由"返回"按钮恢复拍摄模式 */
+         * 只发布意图，页面跳转由状态机状态回执驱动（ui_cam_on_biz 导航） */
         {
             int dir = (evt->u.key.code == UI_KEY_DOWN) ? 1 : -1;
             int base = (int)UI_MODE_RECORD;
@@ -199,19 +221,7 @@ static int preview_on_event(ui_page_t *self, const ui_event_t *evt)
             m = (m + dir + cnt) % cnt;
             next = (ui_work_mode_t)(base + m);
 
-            ui_cam_set_mode(next);
-            if (next == UI_MODE_PLAYBACK)
-            {
-                ui_page_push(UI_PAGE_PLAYBACK);
-            }
-            else if (next == UI_MODE_SETTING)
-            {
-                ui_page_push(UI_PAGE_SETTING);
-            }
-            else
-            {
-                refresh_hint();
-            }
+            ui_cam_intent_mode_select(next);
         }
         return 1;
 

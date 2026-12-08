@@ -10,6 +10,7 @@
 #include "xrs_sdk.h"
 #include "system_ctrl.h"
 #include "watchdog_ctrl.h"
+#include "input_key_ctrl.h"
 #include "param_api.h"
 #include "eventhub_app.h"
 #include "thumcam_hsm.h"
@@ -90,6 +91,8 @@ int main(void)
 
     eventhub_app_init(); /* 初始化事件路由模块（注册全部常用事件） */
 
+    input_key_ctrl_init(); /* 物理按键源：扫描/消抖/长按 → eventhub(0x02 KEY 域) */
+
     net_init(); /* 网络模块 */
 
     Xrs_Sdk_Init(); /* 初始化 xrssdk */
@@ -102,6 +105,11 @@ int main(void)
     * 从 xrssdk 子码流取 240x320 NV12(不编码) -> ui_video_refresh 推给 UI 框架
     * -> 合成整帧 RGB565 -> LCD 送显。非阻塞, UI 线程与取帧线程均在内部自建。 */
     ThumbCamDemo_Start();
+
+    /* 样机（IPC 三键板）无电源键：上电直接模拟"电源键短按"驱动 HSM
+     * 从 POWER_OFF 进入 WORKING，打通 UI↔eventhub↔HSM 全链路。
+     * 真机（带电源键）删除本行，由 input_key_ctrl 的电源键事件开机。 */
+    ThumCam_HSM_PostEvent(MSG_KEY_POWER_SHORT, NULL);
 
     RShellCmdInit(); /* 初始化 RShellCmd */
 

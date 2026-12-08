@@ -1,44 +1,77 @@
 /**
  * @file    ui_input_key.c
- * @brief   输入源 1：物理按键扫描（上/下/确认/返回）。
+ * @brief   输入源 1：物理按键（eventhub KEY 域订阅桥）。
  *
  * @details
- *  样机阶段：具体的按键读取 ui_key_scan_hw() 以 __attribute__((weak)) 弱实现，
- *  默认返回"无按键"。真机移植时在板级代码里强实现该函数（GPIO/ADC/矩阵键盘），
- *  本文件的扫描线程、消抖、事件投递逻辑完全复用，无需改动。
+ *  按键硬件扫描/消抖/长按判定已独立到 SystemCtrl/input_key_ctrl.c，
+ *  该模块把原始按键发布到 eventhub(0x02 KEY 域)。本文件是 UI 侧的
+ *  "订阅桥"：订阅 KEY_PRESSED / KEY_RELEASED，映射为逻辑键码后经
+ *  ui_msgq 投递 UI_EVT_KEY 给 UI 线程（焦点导航、弹窗拦截）。
  *
- *  扫描线程 → 消抖 → 组装 ui_event_t(UI_EVT_KEY) → ui_msgq_post → UI 线程。
+ *  电源键（EVENTHUB_KEY_POWER）不投给 LVGL：电源键语义（开机/亮熄屏/关机）
+ *  由状态机直接处理，UI 无消费点。
  */
 #include "ui_input.h"
 #include "ui_msgq.h"
-#include "ui_port.h"
-#include <pthread.h>
+#include "eventhub.h"
+#include "eventhub_events.h"
+#include <string.h>
 
-#define KEY_SCAN_INTERVAL_MS 20
-#define KEY_DEBOUNCE_COUNT 2 /* 连续 2 次相同才确认，抗抖 */
+static eventhub_subscriber_t s_key_sub = EVENTHUB_SUB_INVALID;
+static const eventhub_subscriber_t SUB_INVALID = EVENTHUB_SUB_INVALID;
+static int s_inited = 0;
 
-static pthread_t s_scan_thread;
-static volatile int s_scan_run = 0;
-
-/**
- * @brief 板级按键读取钩子（弱实现）。
- * @return 当前被按下的逻辑键码，无则返回 UI_KEY_NONE。
- * @note   真机请强实现：读 GPIO/ADC，返回对应 UI_KEY_*。
- *         样机如需本地调试，可改为读取 stdin 或通过 ui_input_key_inject 注入。
- */
-__attribute__((weak)) ui_key_code_t ui_key_scan_hw(void)
+/* eventhub 按键码 → UI 逻辑键码 */
+static ui_key_code_t map_hub_key(int32_t code)
 {
-    return UI_KEY_NONE;
+    switch (code)
+    {
+    case EVENTHUB_KEY_UP:
+        return UI_KEY_UP;
+    case EVENTHUB_KEY_DOWN:
+        return UI_KEY_DOWN;
+    case EVENTHUB_KEY_OK:
+        return UI_KEY_OK;
+    default: /* 电源键等 UI 不消费 */
+        return UI_KEY_NONE;
+    }
 }
 
 /* 组装并投递按键事件 */
 static void post_key(ui_key_code_t code, ui_key_act_t act)
 {
     ui_event_t evt;
+    if (code == UI_KEY_NONE)
+    {
+        return;
+    }
     evt.type = UI_EVT_KEY;
     evt.u.key.code = code;
     evt.u.key.act = act;
     ui_msgq_post(&evt);
+}
+
+/* hub 派发线程上下文：只投队列，不碰 LVGL */
+static int key_event_cb(const eventhub_event_t *event, void *user_data)
+{
+    (void)user_data;
+    if (event == NULL)
+    {
+        return -1;
+    }
+
+    switch (event->event_id)
+    {
+    case EVENTHUB_EV_KEY_PRESSED:
+        post_key(map_hub_key(event->arg1), UI_KEY_ACT_PRESS);
+        break;
+    case EVENTHUB_EV_KEY_RELEASED:
+        post_key(map_hub_key(event->arg1), UI_KEY_ACT_RELEASE);
+        break;
+    default:
+        break;
+    }
+    return 0;
 }
 
 void ui_input_key_inject(ui_key_code_t code, ui_key_act_t act)
@@ -46,73 +79,42 @@ void ui_input_key_inject(ui_key_code_t code, ui_key_act_t act)
     post_key(code, act);
 }
 
-/* 扫描线程：消抖 + 边沿检测（按下/抬起各发一次） */
-static void *key_scan_entry(void *arg)
-{
-    PRT_TID_NAME("ui_key_scan_entry");
-    ui_key_code_t last_stable = UI_KEY_NONE;
-    ui_key_code_t last_raw = UI_KEY_NONE;
-    int same_cnt = 0;
-    UI_UNUSED(arg);
-
-    while (s_scan_run)
-    {
-        ui_key_code_t raw = ui_key_scan_hw();
-
-        if (raw == last_raw)
-        {
-            if (same_cnt < KEY_DEBOUNCE_COUNT)
-            {
-                same_cnt++;
-            }
-        }
-        else
-        {
-            same_cnt = 0;
-            last_raw = raw;
-        }
-
-        /* 达到消抖阈值，认为状态稳定 */
-        if (same_cnt >= KEY_DEBOUNCE_COUNT && raw != last_stable)
-        {
-            if (last_stable != UI_KEY_NONE)
-            {
-                post_key(last_stable, UI_KEY_ACT_RELEASE); /* 上一个键抬起 */
-            }
-            if (raw != UI_KEY_NONE)
-            {
-                post_key(raw, UI_KEY_ACT_PRESS); /* 新键按下 */
-            }
-            last_stable = raw;
-        }
-
-        ui_port_msleep(KEY_SCAN_INTERVAL_MS);
-    }
-    return NULL;
-}
-
 int ui_input_key_start(void)
 {
-    if (s_scan_run)
+    int ret;
+
+    if (s_inited)
     {
         return UI_OK;
     }
-    s_scan_run = 1;
-    if (pthread_create(&s_scan_thread, NULL, key_scan_entry, NULL) != 0)
+
+    ret = eventhub_create_subscriber("ui_key", EVENTHUB_DELIVER_ASYNC, key_event_cb, NULL, &s_key_sub);
+    if (ret != EVENTHUB_OK)
     {
-        s_scan_run = 0;
-        UI_LOGE("create key scan thread failed");
+        UI_LOGE("create key subscriber failed: %d", ret);
         return UI_ERR;
     }
-    UI_LOGI("ui_input_key start");
+    if (eventhub_subscribe(s_key_sub, EVENTHUB_EV_KEY_PRESSED) != EVENTHUB_OK ||
+        eventhub_subscribe(s_key_sub, EVENTHUB_EV_KEY_RELEASED) != EVENTHUB_OK)
+    {
+        UI_LOGE("subscribe key events failed");
+        eventhub_destroy_subscriber(s_key_sub);
+        s_key_sub = SUB_INVALID;
+        return UI_ERR;
+    }
+
+    s_inited = 1;
+    UI_LOGI("ui_input_key bridge start (eventhub 0x02 KEY domain)");
     return UI_OK;
 }
 
 void ui_input_key_stop(void)
 {
-    if (s_scan_run)
+    if (s_inited)
     {
-        s_scan_run = 0;
-        pthread_join(s_scan_thread, NULL);
+        eventhub_destroy_subscriber(s_key_sub);
+        s_key_sub = SUB_INVALID;
+        s_inited = 0;
+        UI_LOGI("ui_input_key bridge stop");
     }
 }

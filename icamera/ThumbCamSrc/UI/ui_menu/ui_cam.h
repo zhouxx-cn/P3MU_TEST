@@ -1,12 +1,16 @@
 /**
  * @file    ui_cam.h
- * @brief   拇指相机业务控制器：模式/录制状态机 + 可注入的相机动作钩子。
+ * @brief   UI 业务瘦控制器：意图发布（→ eventhub USH 域）+ 状态订阅（← eventhub 回执）。
  *
  * @details
- *  UI 页面只调用本控制器的语义接口（开始录像、拍照、切模式…），
- *  真正的 VENC 录像/抓拍/延时逻辑通过 ui_cam_ops_t 钩子注入，
- *  样机默认用桩实现（仅改状态+发 toast），真机把钩子接到
- *  DVR_SDK 的 SnapShot/录像接口即可。业务与界面解耦，便于迁移。
+ *  新事件架构（见 doc/UI和HSM通信架构.md）下 UI 不做业务决策：
+ *   - 页面把用户操作翻译为"意图"经本控制器发布到 eventhub(0x08 USH 域)，
+ *     状态机（HSM）是唯一裁决方；
+ *   - 本控制器订阅 eventhub 回执（SYS_STATE_CHANGED / SYS_MODE_CHANGED /
+ *     SYS_CFG_CHANGED / SYS_OP_REJECTED / MEDIA / STORAGE），翻译为 UI_EVT_BIZ
+ *     经 ui_msgq 投回 UI 线程，驱动页面栈导航（页面 push/pop 由状态机状态回执
+ *     决定）与状态栏/页面刷新；
+ *   - 屏保/休眠期间不发布业务意图（按键只用于唤醒，由状态机处理原始按键）。
  */
 #ifndef __UI_CAM_H__
 #define __UI_CAM_H__
@@ -18,61 +22,70 @@ extern "C"
 {
 #endif
 
-/** @brief 相机动作钩子（真机注入；样机可全 NULL 用桩）。 */
-typedef struct
-{
-    int (*start_record)(void);            /**< 开始录像（主码流） */
-    int (*stop_record)(void);             /**< 停止录像 */
-    int (*take_photo)(void);              /**< 拍照一张 */
-    int (*start_timelapse)(int interval); /**< 开始延时，interval 秒/帧 */
-    int (*stop_timelapse)(void);          /**< 停止延时 */
-    int (*get_free_minutes)(void);        /**< 查询剩余可录分钟 */
-} ui_cam_ops_t;
-
-/** @brief 初始化控制器（默认录像模式、未录制）。 */
+/** @brief 初始化控制器：创建 eventhub 订阅者并广播初始模式。
+ *  @note  在页面注册阶段（UI 线程）调用一次；须在 eventhub_app_init() 之后。 */
 void ui_cam_init(void);
 
-/** @brief 注入相机动作实现。 @param ops 钩子集合，NULL 恢复桩。 */
-void ui_cam_set_ops(const ui_cam_ops_t *ops);
+/* ==================== 意图发布（页面 → HSM） ====================
+ * 全部为"发布即返回"，结果由 HSM 以事件回执驱动刷新；
+ * 屏保/休眠态下调用直接丢弃并返回 UI_ERR_STATE。 */
 
-/** @brief 获取当前工作模式。 */
+/** 切换工作模式（arg1 = ui_work_mode_t，与 EVENTHUB_WORK_MODE_* 对齐） */
+int ui_cam_intent_mode_select(ui_work_mode_t mode);
+
+/** 页面返回（恢复进入回放/设置页前的拍摄模式） */
+int ui_cam_intent_page_back(void);
+
+/** 开始录像 @param submode 0 普通 / 1 延时 / 2 慢动作（EVENTHUB_REC_MODE_*） */
+int ui_cam_intent_rec_start(int submode);
+
+/** 停止录像 */
+int ui_cam_intent_rec_stop(void);
+
+/** 拍照单拍 */
+int ui_cam_intent_photo_snap(void);
+
+/** 倒计时拍照 @param seconds 秒（0 表示用已配置值） */
+int ui_cam_intent_photo_delay(int seconds);
+
+/** 取消倒计时拍照 */
+int ui_cam_intent_photo_delay_cancel(void);
+
+/** 回放翻页 */
+int ui_cam_intent_pb_prev(void);
+int ui_cam_intent_pb_next(void);
+
+/** 回放删除文件 @param index 文件序号 */
+int ui_cam_intent_pb_delete(int index);
+
+/** USB 模式选择 @param mode 0 仅充电 / 1 UVC / 2 存储（EVENTHUB_USB_MODE_*） */
+int ui_cam_intent_usb_mode_select(int mode);
+
+/** 配置更新 @param cfg_id EVENTHUB_CFG_ID_*；@param value 新值 */
+int ui_cam_intent_cfg_update(int cfg_id, int value);
+
+/* ==================== 状态查询与回执（UI 线程） ==================== */
+
+/** 当前工作模式（来自 SYS_MODE_CHANGED 回执，UI 线程内使用） */
 ui_work_mode_t ui_cam_mode(void);
 
-/** @brief 切换工作模式（同时广播 UI_BIZ_MODE 给状态栏）。 */
-void ui_cam_set_mode(ui_work_mode_t mode);
+/** 进入回放/设置页前的拍摄模式（PAGE_BACK 意图参数用） */
+ui_work_mode_t ui_cam_last_shoot_mode(void);
 
-/**
- * @brief 从回放/设置页退出：恢复进入前的拍摄模式（3 键布局无返回键时的统一出口）。
- */
-void ui_cam_mode_back(void);
-
-/** @brief 是否正在录制。 */
+/** 是否正在录像/延时录制（来自 MEDIA 回执） */
 int ui_cam_is_recording(void);
 
 /**
- * @brief 录像开始/停止切换（录像模式下按 OK 触发）。
- * @return UI_OK / UI_ERR
- */
-int ui_cam_toggle_record(void);
-
-/**
- * @brief 拍照（拍照模式下按 OK 触发）。
- * @return UI_OK / UI_ERR
- */
-int ui_cam_snap(void);
-
-/**
- * @brief 延时摄影开始/停止切换。
- * @param interval_sec 间隔秒数
- * @return UI_OK / UI_ERR
- */
-int ui_cam_toggle_timelapse(int interval_sec);
-
-/**
- * @brief 周期性业务滴答：累加录制时长、刷新剩余容量，广播给状态栏。
+ * @brief 周期性业务滴答：录制中累加时长并广播 UI_BIZ_REC_STATE 给状态栏。
  * @note  由预览页的 1Hz 定时器调用。
  */
 void ui_cam_tick_1hz(void);
+
+/**
+ * @brief 业务回执分发（UI 线程）：更新内部状态缓存 + 驱动页面栈导航。
+ * @note  由 ui_main 在 UI_EVT_BIZ 分发时最先调用（先于状态栏与页面）。
+ */
+void ui_cam_on_biz(const ui_evt_biz_t *biz);
 
 #ifdef __cplusplus
 }

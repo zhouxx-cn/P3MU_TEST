@@ -13,6 +13,7 @@
  *     0x05 NET      WiFi / APP 远程
  *     0x06 UI       界面
  *     0x07 DEVICE   电池 / 温度 / USB 等外设
+ *     0x08 USH      用户意图（UI Session，UI → HSM 单向业务语义事件）
  *
  * 负载约定：
  *   - 无负载的事件，参数一律放在 arg1 / arg2；
@@ -38,6 +39,7 @@ extern "C"
 #define EVENTHUB_MODULE_NET     (0x05)
 #define EVENTHUB_MODULE_UI      (0x06)
 #define EVENTHUB_MODULE_DEVICE  (0x07)
+#define EVENTHUB_MODULE_USH     (0x08)
 
 /* ============================ 系统 / 电源 ============================ */
 /** 上电启动（arg1 = 启动原因：0 上电 / 1 电源键开机） */
@@ -58,8 +60,14 @@ extern "C"
 #define EVENTHUB_EV_SYS_BATTERY_LOW EVENTHUB_EVENT_ID(EVENTHUB_MODULE_SYS, 0x0008)
 /** 过温告警（arg1 = 温度值，单位摄氏度） */
 #define EVENTHUB_EV_SYS_OVER_TEMP EVENTHUB_EVENT_ID(EVENTHUB_MODULE_SYS, 0x0009)
-/** 系统状态发生变化（arg1 = 状态机当前状态名哈希外的序号，见 thumcam_hsm.h） */
+/** 系统状态发生变化（payload = 目标状态名字符串，含结尾 '\0'，见 thumcam_hsm.h） */
 #define EVENTHUB_EV_SYS_STATE_CHANGED EVENTHUB_EVENT_ID(EVENTHUB_MODULE_SYS, 0x000A)
+/** 工作模式变化（arg1 = EVENTHUB_WORK_MODE_*，由状态机发布） */
+#define EVENTHUB_EV_SYS_MODE_CHANGED EVENTHUB_EVENT_ID(EVENTHUB_MODULE_SYS, 0x000B)
+/** 配置项变化（arg1 = EVENTHUB_CFG_ID_*，arg2 = 新值，由状态机发布） */
+#define EVENTHUB_EV_SYS_CFG_CHANGED EVENTHUB_EVENT_ID(EVENTHUB_MODULE_SYS, 0x000C)
+/** 意图被状态机拒绝（arg1 = 被拒绝的 USH 事件 ID，payload = 原因字符串） */
+#define EVENTHUB_EV_SYS_OP_REJECTED EVENTHUB_EVENT_ID(EVENTHUB_MODULE_SYS, 0x000D)
 
 /* ============================ 物理按键 ============================ */
 /** 按键按下（arg1 = 按键码，见 EVENTHUB_KEY_*；arg2 = 0 短按 / 1 长按） */
@@ -67,13 +75,38 @@ extern "C"
 /** 按键释放（arg1 = 按键码） */
 #define EVENTHUB_EV_KEY_RELEASED EVENTHUB_EVENT_ID(EVENTHUB_MODULE_KEY, 0x0002)
 
-/* 按键码 */
-#define EVENTHUB_KEY_POWER    (0) /* 电源键 */
-#define EVENTHUB_KEY_RECORD   (1) /* 录像键 */
-#define EVENTHUB_KEY_PHOTO    (2) /* 拍照键 */
-#define EVENTHUB_KEY_PLAYBACK (3) /* 回放键 */
-#define EVENTHUB_KEY_SETTING  (4) /* 设置键 */
-#define EVENTHUB_KEY_MODE     (5) /* 模式键 */
+/* 按键码（3 键样机 + 预留电源键；与 UI 的 ui_key_code_t 数值对齐） */
+#define EVENTHUB_KEY_UP    (0) /* 上：焦点上移 / 切模式 */
+#define EVENTHUB_KEY_DOWN  (1) /* 下：焦点下移 / 切模式 */
+#define EVENTHUB_KEY_OK    (2) /* 确认：快门 / 进入 */
+#define EVENTHUB_KEY_POWER (3) /* 电源键（预留）：短按亮熄屏 / 长按关机 */
+
+/* 工作模式（USH_MODE_SELECT arg1 / SYS_MODE_CHANGED arg1；
+ * 与 UI 的 ui_work_mode_t、状态机的 thumcam_work_mode_e 数值严格对齐） */
+#define EVENTHUB_WORK_MODE_RECORD    (0)
+#define EVENTHUB_WORK_MODE_PHOTO     (1)
+#define EVENTHUB_WORK_MODE_TIMELAPSE (2)
+#define EVENTHUB_WORK_MODE_PLAYBACK  (3)
+#define EVENTHUB_WORK_MODE_SETTING   (4)
+
+/* USB 工作模式（USH_USB_MODE_SELECT arg1） */
+#define EVENTHUB_USB_MODE_CHG_ONLY    (0)
+#define EVENTHUB_USB_MODE_UVC         (1)
+#define EVENTHUB_USB_MODE_MASS_STORAGE (2)
+
+/* 配置项 ID（USH_CFG_UPDATE arg1 / SYS_CFG_CHANGED arg1；与设置页字段对齐） */
+#define EVENTHUB_CFG_RESOLUTION    (0) /* 0=2304x1296 1=1080P 2=720P */
+#define EVENTHUB_CFG_LOOP_RECORD   (1) /* 0/1 */
+#define EVENTHUB_CFG_WDR           (2) /* 0/1 */
+#define EVENTHUB_CFG_FLIP          (3) /* 0 关 / 1 垂直翻转 / 2 水平翻转 / 3 180 */
+#define EVENTHUB_CFG_IR_NIGHT      (4) /* 0 自动 / 1 常开 / 2 关 */
+#define EVENTHUB_CFG_AUDIO         (5) /* 0/1 */
+#define EVENTHUB_CFG_WATERMARK     (6) /* 0/1 */
+#define EVENTHUB_CFG_WIFI_ON       (7) /* 0/1 */
+#define EVENTHUB_CFG_LANGUAGE      (8) /* 0..语言数-1，与 ui_lang_id_t 对齐 */
+#define EVENTHUB_CFG_SAVER_TIMEOUT (9) /* 屏保超时秒数，0 关闭 */
+#define EVENTHUB_CFG_AUTO_POWEROFF (10) /* 自动关机超时秒数，0 关闭 */
+#define EVENTHUB_CFG_ID_MAX        (11)
 
 /* ============================ 媒体 ============================ */
 /** 开始录像（arg1 = 录像模式：0 普通 / 1 延时 / 2 慢动作） */
@@ -146,6 +179,38 @@ typedef struct
 #define EVENTHUB_EV_BT_STATE_CHANGED EVENTHUB_EVENT_ID(EVENTHUB_MODULE_NET, 0x000D)
 /** 蓝牙收到 App 配网数据（arg1 = 子命令 key_id，负载为数据） */
 #define EVENTHUB_EV_BT_RECV_DATA EVENTHUB_EVENT_ID(EVENTHUB_MODULE_NET, 0x000E)
+
+/* ============================ 用户意图（USH，UI → HSM 单向） ============================
+ * UI 消费按键/触摸后翻译成业务语义发布到本域；状态机是唯一订阅裁决方。
+ * UI 不做业务决策：发布后等待状态机以 SYS_MODE_CHANGED / SYS_STATE_CHANGED /
+ * SYS_OP_REJECTED 回执驱动界面刷新。
+ */
+/** 切换工作模式（arg1 = EVENTHUB_WORK_MODE_*） */
+#define EVENTHUB_EV_USH_MODE_SELECT EVENTHUB_EVENT_ID(EVENTHUB_MODULE_USH, 0x0001)
+/** 页面返回（arg1 = 恢复的拍摄模式 EVENTHUB_WORK_MODE_*，回放/设置页退出用） */
+#define EVENTHUB_EV_USH_PAGE_BACK EVENTHUB_EVENT_ID(EVENTHUB_MODULE_USH, 0x0004)
+/** 开始录像（arg1 = 录像子模式：EVENTHUB_REC_MODE_*，统一入口） */
+#define EVENTHUB_EV_USH_REC_START EVENTHUB_EVENT_ID(EVENTHUB_MODULE_USH, 0x000B)
+/** 停止录像 */
+#define EVENTHUB_EV_USH_REC_STOP EVENTHUB_EVENT_ID(EVENTHUB_MODULE_USH, 0x000C)
+/** 拍照单拍 */
+#define EVENTHUB_EV_USH_PHOTO_SNAP EVENTHUB_EVENT_ID(EVENTHUB_MODULE_USH, 0x000D)
+/** 倒计时拍照（arg1 = 秒，0 表示用已配置值） */
+#define EVENTHUB_EV_USH_PHOTO_DELAY EVENTHUB_EVENT_ID(EVENTHUB_MODULE_USH, 0x000E)
+/** 取消倒计时拍照 */
+#define EVENTHUB_EV_USH_PHOTO_DELAY_CANCEL EVENTHUB_EVENT_ID(EVENTHUB_MODULE_USH, 0x000F)
+/** 回放上一个文件 */
+#define EVENTHUB_EV_USH_PB_PREV EVENTHUB_EVENT_ID(EVENTHUB_MODULE_USH, 0x0015)
+/** 回放下一个文件 */
+#define EVENTHUB_EV_USH_PB_NEXT EVENTHUB_EVENT_ID(EVENTHUB_MODULE_USH, 0x0016)
+/** 回放删除文件（arg1 = 文件序号） */
+#define EVENTHUB_EV_USH_PB_DELETE EVENTHUB_EVENT_ID(EVENTHUB_MODULE_USH, 0x0019)
+/** USB 模式选择（arg1 = EVENTHUB_USB_MODE_*，USB 弹窗确认后发布） */
+#define EVENTHUB_EV_USH_USB_MODE_SELECT EVENTHUB_EVENT_ID(EVENTHUB_MODULE_USH, 0x0029)
+/** 配置更新（arg1 = EVENTHUB_CFG_ID_*，arg2 = 新值；全部配置类意图合并为此一条） */
+#define EVENTHUB_EV_USH_CFG_UPDATE EVENTHUB_EVENT_ID(EVENTHUB_MODULE_USH, 0x0050)
+/** 用户活动（不产生业务动作的交互，仅重置屏保/休眠/自动关机计时） */
+#define EVENTHUB_EV_USH_USER_ACTIVITY EVENTHUB_EVENT_ID(EVENTHUB_MODULE_USH, 0x0047)
 
 /* ============================ 界面 ============================ */
 /** 界面刷新请求（arg1 = 页面 ID） */

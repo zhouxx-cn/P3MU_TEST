@@ -5,7 +5,8 @@
 配套消息队列、单线程派发器和系统定时器，可对接 LVGL GUI、按键检测、
 APP 远程协议等任意事件生产者。
 
-本 README 是状态机设计与使用的唯一文档。
+本 README 是状态机设计与使用的唯一文档（引擎跳转回调调用序的专项详解另见
+[doc/HSM状态跳转机制.md](../../doc/HSM状态跳转机制.md)）。
 
 ---
 
@@ -15,10 +16,16 @@ APP 远程协议等任意事件生产者。
 statemachine/
 ├── hsm.h / hsm.c               开源 HSM 引擎（MIT，https://github.com/Ye-Zenghui/hsm 拷贝适配）
 ├── thumcam_hsm.h               对外唯一公共接口（消息枚举 / 状态声明 / API）
-├── thumcam_hsm_internal.h      框架内部结构（业务层勿 include）
-├── thumcam_hsm.c               框架封装：消息队列 + 单线程派发 + 系统定时器
-├── thumcam_states.c            全部 19 个状态实现（硬件动作仅占位注释）
-├── makefile                    复用 DVR_SDK/common.mak，产出 libstatemachine.a
+├── hsm_internal.h              框架内部结构（业务层勿 include）
+├── thumcam_hsm.c               框架封装：消息队列 + 单线程派发 + 系统定时器 + 反向事件发布
+├── hsm_event.c / hsm_event.h   eventhub → HSM 全量事件桥（状态机唯一事件入口）
+├── hsm_states_sys.c        系统与生命周期状态（关机/产测/工作父态）
+├── hsm_states_preview.c    预览与省电状态（待机/屏保/休眠）
+├── hsm_states_record.c     录像家族状态（普通/延时/慢动作）
+├── hsm_states_photo.c      拍照家族状态（单拍/倒计时）
+├── hsm_states_page.c       页面类业务状态（回放/设置）
+├── hsm_states_usb.c        USB 插入家族状态（仅充电/UVC/存储）
+├── makefile                    复用 common.mak，产出 libstatemachine.a
 └── README.md                   本文档
 ```
 
@@ -27,30 +34,41 @@ statemachine/
 ## 2. 架构分层
 
 ```
-事件生产者（多线程）                    上层业务实现
+事件源（多线程）                            UI / 业务回执
 ┌─────────────────────────────────────────────────┐
-│  GPIO按键检测   LVGL触摸回调   WiFi/APP协议线程  │
-│  硬件检测线程(SD/电池/温度)   媒体完成通知       │
+│  input_key_ctrl(SystemCtrl)      UI 页面(意图)  │
+│  硬件检测(SD/USB/电池/温度)   媒体完成(MEDIA)   │
 └──────────────────┬──────────────────────────────┘
-                   │ ThumCam_HSM_PostEvent(sig, param)   ← 线程安全
+                   │ eventhub 发布（0x02 KEY / 0x08 USH / 0x04 / 0x07 / 0x03）
                    ▼
 ┌─────────────────────────────────────────────────┐
+│  hsm_event.c：eventhub → HSM 唯一桥              │
+│  订阅 USH 意图 + 原始按键 + 硬件/媒体事件，      │
+│  翻译为 MSG_* 经 ThumCam_HSM_PostEvent() 入队    │
+├─────────────────────────────────────────────────┤
 │  statemachine                                    │
 │  消息队列(64) → HFSM派发线程 → hsm引擎状态跳转  │
 │  屏保/休眠/自动关机定时器（每轮循环轮询）         │
 └──────────────────┬──────────────────────────────┘
-                   │ ThumCam_HSM_RegisterStateChangeCb() ← 状态切换通知
+                   │ 状态机反向发布 eventhub(0x01 SYS 域)
+                   │ STATE_CHANGED / MODE_CHANGED / CFG_CHANGED / OP_REJECTED
                    ▼
 ┌─────────────────────────────────────────────────┐
-│  GUI 刷新（LVGL）/ 业务响应                      │
+│  UI 订阅回执 → 页面栈导航 + 状态栏/页面刷新      │
 └─────────────────────────────────────────────────┘
 ```
 
 **分层原则（重要）**：
 
-1. 按键、LVGL GUI、APP 协议只负责**产生事件**，投递消息给状态机；
-2. 状态机变更状态后，通过状态切换回调**通知 GUI 刷新**；
-3. 状态机**不直接调用** UI 和媒体驱动。ISP/VENC/AAC/SD/LVGL 等硬件与媒体动作
+1. 所有输入统一经 **eventhub 汇聚**：按键源（`SystemCtrl/input_key_ctrl.c`）发布
+   0x02 KEY 域、UI 消费按键后发布 0x08 USH 意图域、硬件检测发布 0x04/0x07 域；
+2. `hsm_event.c`（本模块内）是 eventhub → HSM 的**唯一桥**：把意图/硬件事件翻译为
+   `MSG_*` 入队，状态机单点裁决；
+3. 状态机反向**只发布事件**：状态切换发布 `EVENTHUB_EV_SYS_STATE_CHANGED`、
+   模式变化发布 `SYS_MODE_CHANGED`、配置变化发布 `SYS_CFG_CHANGED`、
+   拒绝意图发布 `SYS_OP_REJECTED`；UI 订阅回执驱动页面导航与刷新
+   （`ThumCam_HSM_RegisterStateChangeCb()` 回调保留，当前由事件流替代）；
+4. 状态机**不直接调用** UI 和媒体驱动。ISP/VENC/AAC/SD/LVGL 等硬件与媒体动作
    在 Enter/Exit 回调里只写 `TODO(业务层)` 占位注释（统一 `HWSLOT` 宏输出日志），
    由上层业务实现。
 
@@ -68,12 +86,12 @@ top_state（引擎内置根，兜底吞掉一切未处理事件）
     ├── SYS_SLEEP            休眠：关 ISP/VENC/音频，任意键唤醒回预览
     ├── REC_GROUP            录像父：屏蔽休眠、允许屏保、停止录像统一入口
     │   ├── REC_NORMAL       普通录像（预录 + 分段 + 循环）
-    │   ├── REC_TIMELAPSE    延时缩时录像（MSG_MODE_KEY 循环切换）
+    │   ├── REC_TIMELAPSE    延时缩时录像（MSG_REC_START 子模式进入）
     │   └── REC_SLOW_MOTION  慢动作录像
     ├── PHOTO_GROUP          拍照父：拍完 MSG_PHOTO_DONE 统一回预览
     │   ├── PHOTO_SINGLE     单拍
-    │   └── PHOTO_DELAY      倒计时拍照（倒计时中再按 = 取消）
-    ├── PLAYBACK             回放（循环翻页 / 删除 / 触摸返回）
+    │   └── PHOTO_DELAY      倒计时拍照（倒计时中取消意图 = 取消）
+    ├── PLAYBACK             回放（循环翻页 / 删除 / PAGE_BACK 返回）
     ├── SETTING_MENU         设置菜单（只改内存配置，不碰硬件）
     └── USB_GROUP            USB 插入：弹 UI 选模式；家族内禁录像/拍照
         ├── USB_CHG_ONLY     仅充电（默认）
@@ -91,7 +109,7 @@ top_state（引擎内置根，兜底吞掉一切未处理事件）
 | 屏保唤醒回原状态 | SCREEN_SAVER 用 `HSM_RESUME` 恢复：只发屏保的 EXIT，**不重发**业务链 ENTRY，录像不重启 |
 | 屏保下的业务事件 | 引擎在事件上浮时把叠加态未处理的事件先交给被保留的业务链（分片结束/停录不会丢） |
 | USB 插入 | 任意状态插 USB → 停止当前业务（录像则停录）→ 切 USB_GROUP（WORKING 兜底） |
-| USB 禁录像 | USB_GROUP 父状态吞掉 REC/PHOTO/REMOTE 类消息 |
+| USB 禁录像 | USB_GROUP 父状态吞掉 REC/PHOTO/模式切换类意图并发布 OP_REJECTED 回执 |
 | 兄弟状态互斥 | HSM 单 current 天然互斥（USB 三模式、录像三模式） |
 
 **屏保（SCREEN_SAVER）是"叠加态"而不是普通模式**：
@@ -112,6 +130,9 @@ HSM_RESUME();                         /* 恢复被保留的业务状态：不重
 状态链的状态后去重，再按**深度从深到浅**依次发 EXIT——因此公共祖先（如
 `WORKING`）只会被退出一次，且父状态一定在子状态之后退出。
 
+> 跳转时 EXIT/ENTRY/INIT 的完整调用序、状态树图解与新增状态 Checklist，
+> 详见 [doc/HSM状态跳转机制.md](../../doc/HSM状态跳转机制.md)。
+
 ---
 
 ## 4. 各状态设计说明（Enter / Exit / 事件处理与设计理由）
@@ -120,8 +141,12 @@ HSM_RESUME();                         /* 恢复被保留的业务状态：不重
 
 - Enter：全部媒体硬件关闭（ISP/VENC/AUDIO）；屏幕熄灭；低功耗待命，
   维持电池检测、按键检测。
-- Exit：电源按键短按开机 → `WORKING`（其 INIT 下钻到 `IDLE_PREVIEW`）。
+- Exit：电源按键短按（`MSG_KEY_POWER_SHORT`，input_key_ctrl → eventhub KEY 域 →
+  hsm_event.c 翻译）开机 → `WORKING`（其 INIT 下钻到 `IDLE_PREVIEW`）。
 - 事件处理：电源键短按=开机；USB 插入=仅充电，**不自动开机**。
+
+> 样机（IPC 三键板）无电源键，xrscam.c 启动后投一次 `MSG_KEY_POWER_SHORT`
+> 模拟上电开机；真机删除该行由电源键事件驱动。
 
 > 理由：拇指相机装电池/插 USB 即上电，"上电 ≠ 开机"，POWER_OFF 是通电待命
 > 基态；关机插 USB 只充电，不启动业务。
@@ -143,11 +168,14 @@ HSM_RESUME();                         /* 恢复被保留的业务状态：不重
   1. `MSG_SD_REMOVE`：正在录像则停录，弹窗，切回预览；
   2. `MSG_BAT_LOW`：低电告警；阈值过低触发关机；
   3. `MSG_OVER_TEMP`：停止编码、弹窗，严重直接关机；
-  4. `MSG_POWER_KEY_LONG`：长按电源执行关机流程；
-  5. `MSG_AUTO_POWEROFF`：自动关机；
-  6. `MSG_SLEEP_TIMEOUT`：只有非录像态才允许跳 `SYS_SLEEP`，
+  4. `MSG_KEY_POWER_LONG`：长按电源执行关机流程（含屏保/休眠/录像/USB 各态）；
+  5. `MSG_KEY_POWER_SHORT`：亮屏（非屏保/休眠态）→ 熄屏（进入屏保叠加态）；
+  6. `MSG_CFG_UPDATE`：配置更新统一入口（写内存配置 + 超时类立即生效 +
+     发布 CFG_CHANGED 回执）；
+  7. `MSG_AUTO_POWEROFF`：自动关机；
+  8. `MSG_SLEEP_TIMEOUT`：只有非录像态才允许跳 `SYS_SLEEP`，
      录像家族上浮的休眠事件直接丢弃；
-  7. `MSG_USB_INSERT`：**非预览态插 USB → 停止当前业务（录像则停录）→
+  9. `MSG_USB_INSERT`：**非预览态插 USB → 停止当前业务（录像则停录）→
      切 USB_GROUP**。"先停业务再切换"的顺序由状态链退出语义天然保证
      （跳转时源业务链的 EXIT 会执行，业务层在 EXIT 里停录/停拍）。
 
@@ -161,10 +189,11 @@ HSM_RESUME();                         /* 恢复被保留的业务状态：不重
   VENC/AAC 保持关闭；重置屏保/休眠/自动关机计时器；点亮屏幕。
 - Exit：**不关闭 ISP**（切录像复用 ISP 避免卡顿，实现快起）；
   只有切休眠/关机才关闭 ISP。
-- 事件：录像键 → `REC_NORMAL`；拍照键 → `PHOTO_SINGLE`；回放键 → `PLAYBACK`；
-  设置键 → `SETTING_MENU`；USB 插入 → `USB_GROUP`；
+- 事件：`MSG_REC_START` → 录像家族；`MSG_PHOTO_SNAP` → `PHOTO_SINGLE`；
+  `MSG_MODE_SELECT(回放)` → `PLAYBACK`；`MSG_MODE_SELECT(设置)` → `SETTING_MENU`；
+  USB 插入 → `USB_GROUP`；
   屏保超时 → `HSM_TRAN_KEEP(&screen_saver_state)`（叠加进入，本状态链不退出）；
-  休眠超时 → `SYS_SLEEP`；APP 远程录像/拍照消息同物理按键。
+  休眠超时 → `SYS_SLEEP`；`MSG_PAGE_BACK` 恢复参数中的拍摄模式。
 
 ### SCREEN_SAVER 屏保（叠加态，机制详见第 3 节）
 
@@ -192,13 +221,16 @@ HSM_RESUME();                         /* 恢复被保留的业务状态：不重
 - Enter：打开 AAC 音频编码；初始化 MP4 封装上下文。
 - Exit：停止 AAC；关闭 MP4 句柄；释放媒体资源。
 - 公共事件：
-  - `MSG_REC_STOP` / `MSG_REMOTE_REC_STOP`：无论哪种子录像模式统一停录回预览；
+  - `MSG_REC_STOP`：无论哪种子录像模式统一停录回预览；
+  - `MSG_REC_START`：已在录像，拒绝并发布 OP_REJECTED 回执；
+  - `MSG_MODE_SELECT`：先停录（EXIT 收尾）回预览，再把模式意图重新入队由
+    IDLE_PREVIEW 完成切换（"录像中切模式=先停录再切"）；
   - `MSG_SLEEP_TIMEOUT`：返回 UNHANDLED 拒绝休眠（WORKING 丢弃）；
   - `MSG_SAVER_TIMEOUT`：**本家族正常处理**——`HSM_TRAN_KEEP` 叠加进屏保，
     只关屏幕录像不停；
   - `MSG_SD_REMOVE`：UNHANDLED 交 WORKING 统一停机；
-  - `MSG_PHOTO_KEY` / `MSG_REMOTE_SNAP`：忽略（录像中不允许拍照，
-    如需录像抓拍后续扩展）。
+  - `MSG_PHOTO_SNAP` / `MSG_PHOTO_DELAY`：拒绝（录像中不允许拍照，
+    如需录像抓拍后续扩展）并发布 OP_REJECTED 回执。
 
 #### REC_NORMAL 普通录像（唯一支持预录）
 
@@ -236,11 +268,10 @@ HSM_RESUME();                         /* 恢复被保留的业务状态：不重
 
 #### PHOTO_DELAY 倒计时定时拍照
 
-- 入口：`MSG_PHOTO_DELAY` 从 IDLE_PREVIEW 进入（GUI 触摸 / APP 远程 /
-  长按拍照键任一来源）。
+- 入口：`MSG_PHOTO_DELAY` 从 IDLE_PREVIEW 进入（param = 秒，0 用已配置值）。
 - Enter：启动倒计时软件定时器；倒计时结束触发 Snapshot 抓拍。
-- 倒计时期间再按一次拍照键 → **取消抓拍**，直接返回 IDLE_PREVIEW
-  （不走 PHOTO_SINGLE）。
+- 倒计时期间收到快门/取消意图（`MSG_PHOTO_SNAP` / `MSG_PHOTO_DELAY_CANCEL`）
+  → **取消抓拍**，直接返回 IDLE_PREVIEW（不走 PHOTO_SINGLE）。
 - 倒计时期间**不响应屏保超时**（倒计时 tick 与屏保计时互斥，避免倒计时被冻结）。
 
 > 拍照属瞬时动作，拍完立刻返回预览，符合拇指相机使用习惯。
@@ -251,7 +282,7 @@ HSM_RESUME();                         /* 恢复被保留的业务状态：不重
   **关闭重力画面旋转（回放不需要旋转）**。
 - Exit：销毁解码器资源，释放内存，回到 IDLE_PREVIEW。
 - 事件：上下翻页**循环翻页**（最后一个再翻 → 第一个）；删除文件；
-  触摸返回退出。
+  `MSG_PAGE_BACK`（param = 恢复的拍摄模式）退出回预览。
 
 ### SETTING_MENU 设置菜单
 
@@ -345,23 +376,32 @@ LVGL 界面刷新请 post 到 LVGL 自己的线程任务。
 
 ## 7. 消息速查（完整定义见 thumcam_hsm.h）
 
-| 分类 | 消息 |
-|---|---|
-| 物理按键 | MSG_POWER_KEY_SHORT / LONG、MSG_REC_KEY、MSG_PHOTO_KEY、MSG_PLAYBACK_KEY、MSG_SETTING_KEY、MSG_MODE_KEY |
-| 触摸 | MSG_TOUCH_NEXT / PREV / DELETE / BACK、MSG_USB_MODE_SELECT（param=模式值） |
-| APP 远程 | MSG_REMOTE_REC_START / REC_STOP / SNAP / PREVIEW |
-| 定时器 | MSG_SAVER_TIMEOUT、MSG_SLEEP_TIMEOUT、MSG_AUTO_POWEROFF、MSG_DELAY_PHOTO_TICK |
-| 硬件检测 | MSG_USB_INSERT / REMOVE、MSG_SD_REMOVE、MSG_BAT_LOW、MSG_OVER_TEMP |
-| 业务完成 | MSG_PHOTO_DONE、MSG_REC_SEGMENT_DONE、MSG_REC_STOP、MSG_PRODUCT_TEST_EXIT |
-| 业务触发 | MSG_PHOTO_DELAY（触发倒计时定时拍照，GUI/APP/长按拍照键产生） |
+| 分类 | 消息 | 事件来源 |
+|---|---|---|
+| 用户意图 | MSG_MODE_SELECT（param=模式值）、MSG_PAGE_BACK（param=恢复模式）、MSG_REC_START（param=子模式）、MSG_REC_STOP、MSG_PHOTO_SNAP、MSG_PHOTO_DELAY（param=秒）、MSG_PHOTO_DELAY_CANCEL、MSG_PB_PREV / NEXT / DELETE（param=文件序号）、MSG_USB_MODE_SELECT（param=模式值）、MSG_CFG_UPDATE（param=(cfg_id<<16)\|value）、MSG_USER_ACTIVITY | UI 消费按键后经 eventhub 0x08 USH 域发布，hsm_event.c 翻译 |
+| 原始电源键 | MSG_KEY_POWER_SHORT / LONG | input_key_ctrl → eventhub 0x02 KEY 域 → hsm_event.c |
+| 定时器 | MSG_SAVER_TIMEOUT、MSG_SLEEP_TIMEOUT、MSG_AUTO_POWEROFF、MSG_DELAY_PHOTO_TICK | 派发线程轮询产生 |
+| 硬件检测 | MSG_USB_INSERT / REMOVE、MSG_SD_REMOVE、MSG_BAT_LOW、MSG_OVER_TEMP | eventhub 0x01/0x04/0x07 域 → hsm_event.c 翻译 |
+| 业务完成 | MSG_PHOTO_DONE、MSG_REC_SEGMENT_DONE、MSG_PRODUCT_TEST_EXIT | eventhub 0x03 MEDIA 域 → hsm_event.c 翻译 |
 
-WiFi 仅作为 APP 通信通道（AP 模式），WiFi 连接/断开本身不联动状态机；
-APP 指令以 MSG_REMOTE_* 进状态机，保证录像屏蔽休眠等全局规则一致生效。
+> 触摸（MSG_TOUCH_*）、APP 远程（MSG_REMOTE_*）、WiFi/NET（MSG_WIFI_* 等）、
+> 物理按键直发（MSG_REC_KEY / PHOTO_KEY / PLAYBACK_KEY / SETTING_KEY / MODE_KEY）
+> 已按新架构删除：触摸与远程指令接入时统一走 eventhub（0x08 USH / 0x05 NET 域），
+> 由 hsm_event.c 翻译为与本地按键等价的意图消息，保证"录像屏蔽休眠"等全局规则一致。
 
-**用户活动事件**：上表中的物理按键、触摸、USB 插拔、APP 远程指令、
-`MSG_REC_STOP`、`MSG_PHOTO_DELAY` 都登记在 `is_user_activity()` 中，
-派发时会重置屏保/休眠/自动关机的计时。新增此类事件时必须同步登记，
-否则对应的超时定时器不会重新武装。
+**用户活动事件**：上表中的用户意图、原始电源键、硬件插拔
+（USB/SD）都登记在 `is_user_activity()` 中，派发时会重置屏保/休眠/自动关机的计时。
+普通按键（UP/DOWN/OK）在 KEY 域被翻译为 `MSG_USER_ACTIVITY`（无 UI 上下文的唤醒源）。
+新增此类事件时必须同步登记，否则对应的超时定时器不会重新武装。
+
+**反向事件（HSM → eventhub，UI 订阅回执）**：
+
+| 事件 | 发布点 | 含义 |
+|---|---|---|
+| EVENTHUB_EV_SYS_STATE_CHANGED | notify_state_change | 状态切换（payload=目标状态名字符串） |
+| EVENTHUB_EV_SYS_MODE_CHANGED | hsm_set_work_mode（模块内部，见 hsm_internal.h） | 工作模式变化（arg1=模式值） |
+| EVENTHUB_EV_SYS_CFG_CHANGED | MSG_CFG_UPDATE 处理 | 配置变化（arg1=cfg_id，arg2=值） |
+| EVENTHUB_EV_SYS_OP_REJECTED | 各状态屏蔽/拒绝分支 | 意图被拒（arg1=USH 事件 ID，payload=原因） |
 
 ---
 
@@ -388,7 +428,7 @@ int main(void)
         return -1;
 
     /* ... 各事件生产者线程启动，例如按键线程： ... */
-    /* ThumCam_HSM_PostEvent(MSG_POWER_KEY_SHORT, NULL);   // 开机 */
+    /* ThumCam_HSM_PostEvent(MSG_KEY_POWER_SHORT, NULL);   // 开机 */
 
     /* ... 收到关机完成通知后 ... */
     ThumCam_HSM_Stop();
@@ -412,7 +452,7 @@ ThumCam_HSM_PostEvent(MSG_USB_MODE_SELECT,
 以"新增直播状态 LIVE"（挂在 WORKING 下）为例：
 
 1. `thumcam_hsm.h`：extern 声明 `extern hsm_t live_state;`；
-2. `thumcam_states.c`：定义状态对象并实现状态函数：
+2. `hsm_states_*.c`：定义状态对象并实现状态函数：
 
    ```c
    static HSM_RET_T live_state_func(hsm_obj_t *me, hsm_event_t *e)
@@ -441,7 +481,7 @@ ThumCam_HSM_PostEvent(MSG_USB_MODE_SELECT,
 ## 10. 编译
 
 ```bash
-cd iCamera/DVR_SDK/statemachine
+cd icamera/ThumbCamSrc/StateMachine
 make release PRODUCT_TYPE=P3MU     # 产出 libstatemachine.a 安装到 ../lib_${TYPE}-static/${PRODUCT_TYPE}/
 make debug   PRODUCT_TYPE=P3MU
 make clean   PRODUCT_TYPE=P3MU
@@ -464,8 +504,7 @@ make clean   PRODUCT_TYPE=P3MU
    静默、设备再也不休眠"的问题；用户活动（按键/触摸/远程/USB 插拔等）或
    `NotifyActivity()` 会把计时整体推后；
 5. 倒计时拍照 tick（1s 周期）仅在当前状态为 PHOTO_DELAY 时投递；
-   PHOTO_DELAY 可由 `MSG_PHOTO_DELAY` 从 IDLE_PREVIEW 进入（GUI/APP/长按
-   拍照键均可触发）；
+   PHOTO_DELAY 可由 `MSG_PHOTO_DELAY` 从 IDLE_PREVIEW 进入（UI 意图触发）；
 6. **ENTRY/EXIT 回调里禁止发起状态跳转**（`HSM_TRAN` 等）。引擎会检测并
    断言告警，同时回滚 `current/last`，但正确做法是让 Enter/Exit 只做
    资源准备与释放，状态切换交给事件处理函数；
@@ -478,6 +517,19 @@ make clean   PRODUCT_TYPE=P3MU
 9. **自跳转语义**：`HSM_TRAN()` 到当前状态是空操作（不发送 EXIT/ENTRY），
    与经典 HSM 的"退出再重入"不同；需要重置业务场景请先跳到中间状态；
 10. **状态查询是"叠加感知"的**：屏保叠加期间，`ThumCam_HSM_GetStateName()`
+### ThumCam_HSM_DumpInfo（诊断输出，RShell `hsminfo` 命令入口）
+
+线程安全输出状态机运行诊断：启动/运行标志、消息队列水位（q_count/64）、
+当前叶子状态与叠加保存态、所属状态组、工作模式、系统定时器配置、
+全部配置项当前值。打印回调由调用方注入（RShell 经 OPEN 通道转发控制台），
+传 NULL 走模块日志：
+
+```c
+ThumCam_HSM_DumpInfo(my_print); /* 或 ThumCam_HSM_DumpInfo(NULL) 走 LOG_MODULE_HSM */
+```
+
+### ThumCam_HSM_IsInState（叠加感知）
+
     返回叠加态叶子（`SCREEN_SAVER`），但 `ThumCam_HSM_IsInState(&rec_group_state)`
     返回 true（被保留的业务链仍在运行）——业务层判断"是否在录像"请用
     `IsInState`，判断"当前屏幕显示什么"请用 `GetStateName`。

@@ -3,9 +3,9 @@
  * @brief   模式主菜单：录像 / 拍照 / 延时 / 回放 / 设置。
  *
  * @details
- *  半透明面板叠在视频上，纵向列表 + 焦点高亮。UP/DOWN 移焦点，OK 选择，
- *  BACK 返回预览。选择拍摄类模式后切模式并回到预览；回放/设置则入对应页。
- *  列表项同时可被 APP 模拟点击触发（复用 LVGL CLICKED 事件）。
+ *  半透明面板叠在视频上，纵向列表 + 焦点高亮。UP/DOWN 移焦点，OK 选择。
+ *  选择后仅发布切模式意图（USH_EV_USH_MODE_SELECT），实际页面跳转由
+ *  状态机状态回执驱动（ui_cam_on_biz 导航），UI 不做业务决策。
  */
 #include "ui_page.h"
 #include "ui_menu.h"
@@ -20,21 +20,20 @@ typedef struct
 {
     const char *icon;
     ui_str_id_t str_id;  /* 多语言文案 ID */
-    ui_work_mode_t mode; /* 对应模式；UI_MODE_MAX 表示非切模式项 */
-    ui_page_id_t page;   /* 需要跳转的页面；UI_PAGE_MAX 表示仅切模式回预览 */
+    ui_work_mode_t mode; /* 对应模式（发布 USH_EV_USH_MODE_SELECT 意图） */
 } menu_item_t;
 
 static const menu_item_t s_items[] = {
-    {UI_ICO_REC, UI_STR_REC, UI_MODE_RECORD, UI_PAGE_MAX},
-    {UI_ICO_PHOTO, UI_STR_PHOTO, UI_MODE_PHOTO, UI_PAGE_MAX},
-    {UI_ICO_TIMELAPSE, UI_STR_TIMELAPSE, UI_MODE_TIMELAPSE, UI_PAGE_MAX},
-    {UI_ICO_PLAYBACK, UI_STR_PLAYBACK, UI_MODE_MAX, UI_PAGE_PLAYBACK},
-    {UI_ICO_SETTING, UI_STR_SETTINGS, UI_MODE_MAX, UI_PAGE_SETTING},
+    {UI_ICO_REC, UI_STR_REC, UI_MODE_RECORD},
+    {UI_ICO_PHOTO, UI_STR_PHOTO, UI_MODE_PHOTO},
+    {UI_ICO_TIMELAPSE, UI_STR_TIMELAPSE, UI_MODE_TIMELAPSE},
+    {UI_ICO_PLAYBACK, UI_STR_PLAYBACK, UI_MODE_PLAYBACK},
+    {UI_ICO_SETTING, UI_STR_SETTINGS, UI_MODE_SETTING},
 };
 
 static lv_obj_t *s_list_btns[UI_ARRAY_SIZE(s_items)];
 
-/* 执行某个菜单项 */
+/* 执行某个菜单项：只发布切模式意图，页面跳转由状态机状态回执驱动 */
 static void activate_item(int idx)
 {
     const menu_item_t *it;
@@ -43,21 +42,7 @@ static void activate_item(int idx)
         return;
     }
     it = &s_items[idx];
-
-    if (it->page != UI_PAGE_MAX)
-    {
-        if (it->mode == UI_MODE_MAX && it->page == UI_PAGE_SETTING)
-        {
-            ui_cam_set_mode(UI_MODE_SETTING);
-        }
-        ui_page_push(it->page);
-    }
-    else
-    {
-        /* 拍摄类模式：切模式并回预览 */
-        ui_cam_set_mode(it->mode);
-        ui_page_pop(); /* 回到预览 */
-    }
+    ui_cam_intent_mode_select(it->mode);
 }
 
 /* 列表项点击回调（APP 模拟点击/LVGL ENTER 都会触发 CLICKED） */
