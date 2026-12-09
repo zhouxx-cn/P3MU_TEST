@@ -4,16 +4,17 @@
 
 #include "RShellCmd.h"
 #include "mysystem.h"
-#include "thumbcam_demo.h"
 
 #include "CQAdapter.h"
-#include "xrs_sdk.h"
+#include "sysctrl_ui.h"
 #include "system_ctrl.h"
 #include "watchdog_ctrl.h"
-#include "input_key_ctrl.h"
+#include "sysctrl_common.h"
 #include "param_api.h"
 #include "eventhub_app.h"
 #include "thumcam_hsm.h"
+#include "xrs_sdk.h"
+#include "xrs_video.h"
 #ifdef __SUPPORT_RTSP_DEBUG__
 #include "rtsp_debug.h"
 #endif
@@ -83,15 +84,11 @@ int main(void)
 {
     init_signal_handler(); /* 初始化信号处理 */
 
-    init_log_level(); /* 初始化日志级别 */
-
-    watchdog_init(); /* 初始化看门狗 */
+    sysctrl_init(); /* 初始化系统控制模块 */
 
     param_init(); /* 初始化参数模块 */
 
     eventhub_app_init(); /* 初始化事件路由模块（注册全部常用事件） */
-
-    input_key_ctrl_init(); /* 物理按键源：扫描/消抖/长按 → eventhub(0x02 KEY 域) */
 
     net_init(); /* 网络模块 */
 
@@ -101,20 +98,23 @@ int main(void)
 
     ThumCam_HSM_Start(); /* 启动状态机 */
 
-    /* 启动拇指相机 UI demo:
-    * 从 xrssdk 子码流取 240x320 NV12(不编码) -> ui_video_refresh 推给 UI 框架
-    * -> 合成整帧 RGB565 -> LCD 送显。非阻塞, UI 线程与取帧线程均在内部自建。 */
-    ThumbCamDemo_Start();
-
-    /* 样机（IPC 三键板）无电源键：上电直接模拟"电源键短按"驱动 HSM
-     * 从 POWER_OFF 进入 WORKING，打通 UI↔eventhub↔HSM 全链路。
-     * 真机（带电源键）删除本行，由 input_key_ctrl 的电源键事件开机。 */
-    ThumCam_HSM_PostEvent(MSG_KEY_POWER_SHORT, NULL);
+    sysctrl_ui_init(); /* 初始化 UI 模块 */
 
     RShellCmdInit(); /* 初始化 RShellCmd */
 
 #ifdef __SUPPORT_RTSP_DEBUG__
     rtsp_debug_init(); /* 启动调试 RTSP 服务（SUPPORT_RTSP_DEBUG 开启时生效） */
+#endif
+
+#if 1
+    /* 样机（IPC 三键板）无电源键：上电直接模拟"电源键短按"驱动 HSM
+     * 从 POWER_OFF 进入 WORKING，打通 UI↔eventhub↔HSM 全链路。
+     * 真机（带电源键）删除本行，由 input_key_ctrl 的电源键事件开机。 */
+    ThumCam_HSM_PostEvent(MSG_KEY_POWER_SHORT, NULL);
+
+    /* 开启主码流编码, 音视频帧开始进入 CircleQueue 供录像消费。
+    * 注: 生产环境应由录像状态机按需启停, 此处为打通链路在启动时常开。 */
+    Xrs_Video_StartEncode();
 #endif
 
     while (1)

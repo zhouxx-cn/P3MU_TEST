@@ -6,6 +6,10 @@ extern "C"
 {
 #endif
 
+int sysctrl_init(void);
+
+void sysctrl_uninit(void);
+
 #ifdef __cplusplus
 }
 #endif

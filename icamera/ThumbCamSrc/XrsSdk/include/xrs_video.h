@@ -4,7 +4,8 @@
  *
  * 职责：
  *  - 主码流：VI -> VPSS -> VENC(H264/H265)，按需启停，编码帧推送码流缓冲区；
- *  - 子码流：VI -> VPSS(缩放到屏幕分辨率)，不编码，供 UI 实时预览取帧。
+ *  - 子码流：VI -> VPSS(缩放到屏幕分辨率)，不编码
+ *    xrs_media 的 Xrs_Media_GetSubFrame/ReleaseSubFrame 拉取 NV12 供 UI 预览。
  */
 #ifndef __XRS_VIDEO_H_
 #define __XRS_VIDEO_H_
@@ -79,46 +80,12 @@ int32_t Xrs_Video_SetFrameRate(uint32_t fps);
 int32_t Xrs_Video_SetGop(uint32_t gop);
 
 /**
- * @brief 子码流预览帧回调
- *
- * 子码流不编码、不进码流缓冲区，由独立线程从 VPSS 拉取后通过本回调交给 UI。
- *
- * @param pData    NV12 数据指针，**仅在回调期间有效**，回调返回后即被回收
- * @param u32Len   数据长度（字节）
- * @param u32Width 帧宽
- * @param u32Height 帧高
- * @param pUser    用户上下文
- * @note  UI 若需在回调之外使用该帧，必须自行拷贝；回调实现应尽量简短，避免阻塞取帧线程。
- */
-typedef void (*Xrs_VideoFrameCallback)(const uint8_t *pData, uint32_t u32Len, uint32_t u32Width, uint32_t u32Height,
-                                       void *pUser);
-
-/**
- * @brief 启动子码流（UI 预览用）
- *
- * 启用 VPSS 子通道并创建取帧线程，子码流 NV12 数据通过 pfnCb 回调交付。
- *
- * @param pfnCb 帧回调，不允许为 NULL
- * @param pUser 回调上下文，可为 NULL
- * @return XRS_OK 成功，其他为错误码
- * @note  子码流**不编码、不进入码流缓冲区**；
- *        已启动时重复调用直接返回 XRS_OK（不更换回调），需先 Stop 再以新回调 Start。
- */
-int32_t Xrs_Video_StartSubStream(Xrs_VideoFrameCallback pfnCb, void *pUser);
-
-/**
- * @brief 停止子码流
- * @return XRS_OK 成功，其他为错误码
- * @note  内部会 join 取帧线程，返回后不会再触发回调。
- */
-int32_t Xrs_Video_StopSubStream(void);
-
-/**
  * @brief 获取子码流尺寸
  * @param pwWidth 输出参数，宽（像素）
  * @param phHeight 输出参数，高（像素）
  * @return XRS_OK 成功，其他为错误码
  * @note  供 UI 层做布局用，默认 240x320。
+ *        子码流取帧由业务侧经 xrs_media 的 Xrs_Media_GetSubFrame 拉取。
  */
 int32_t Xrs_Video_GetSubStreamSize(uint32_t *pwWidth, uint32_t *phHeight);
 

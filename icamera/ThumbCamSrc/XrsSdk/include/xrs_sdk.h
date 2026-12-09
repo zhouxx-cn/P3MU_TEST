@@ -39,8 +39,8 @@ extern "C"
  *  3. 初始化板级硬件（IR-Cut / LED / 温度 / 充电）；
  *  4. 初始化各业务模块的状态。
  *
- * 注意：VI / VPSS / VENC 通路不在 Init 中建立，
- *       由 Xrs_Video_StartEncode / StartSubStream 按当前参数按需建立。
+ * 注意：VENC 编码通道不在 Init 中建立，由 Xrs_Video_StartEncode
+ *       按当前参数按需建立；
  *
  * @return XRS_OK 成功，其他为错误码
  * @note  重复调用返回 XRS_ERR_ALREADY_INIT；

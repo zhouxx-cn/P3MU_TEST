@@ -25,6 +25,7 @@
 #include "eventhub.h"
 #include "eventhub_events.h"
 #include "input_key_ctrl.h"
+#include "sysctrl_common.h"
 
 /* 扫描周期与消抖参数 */
 #define IKC_SCAN_INTERVAL_MS 20
@@ -33,10 +34,6 @@
 
 /* XRS_KEY_PRESSED: 0=按下 1=松开 */
 #define IKC_KEY_PRESSED 0
-
-#define IKC_LOG_E(format...) LOG_E(LOG_MODULE_SYS, format)
-#define IKC_LOG_I(format...) LOG_I(LOG_MODULE_SYS, format)
-#define IKC_LOG_D(format...) LOG_D(LOG_MODULE_SYS, format)
 
 static pthread_t s_scan_thread;
 static volatile int s_scan_run = 0;
@@ -79,12 +76,12 @@ static void publish_key(int event_id, int code, int long_press)
     int ret = eventhub_publish_simple(event_id, code, long_press, NULL, 0);
     if (ret != EVENTHUB_OK)
     {
-        IKC_LOG_E("publish key event 0x%08X failed: %d", event_id, ret);
+        SC_LOG_E("publish key event 0x%08X failed: %d", event_id, ret);
     }
     else
     {
-        IKC_LOG_D("key %s code=%d long=%d", (event_id == EVENTHUB_EV_KEY_PRESSED) ? "press" : "release", code,
-                  long_press);
+        SC_LOG_D("key %s code=%d long=%d", (event_id == EVENTHUB_EV_KEY_PRESSED) ? "press" : "release", code,
+                 long_press);
     }
 }
 
@@ -94,11 +91,11 @@ static void *key_scan_entry(void *arg)
     (void)arg;
     PRT_TID_NAME("input_key_ctrl");
 
-    int last_stable = -1;  /* 当前稳定按下的键，-1 = 无 */
-    int last_raw = -1;     /* 上一次原始采样 */
-    int same_cnt = 0;      /* 连续相同采样计数 */
-    long press_ms = 0;     /* 当前按键已按住时长（扫描周期累计） */
-    int long_sent = 0;     /* 长按事件是否已发布 */
+    int last_stable = -1; /* 当前稳定按下的键，-1 = 无 */
+    int last_raw = -1;    /* 上一次原始采样 */
+    int same_cnt = 0;     /* 连续相同采样计数 */
+    long press_ms = 0;    /* 当前按键已按住时长（扫描周期累计） */
+    int long_sent = 0;    /* 长按事件是否已发布 */
 
     while (s_scan_run)
     {
@@ -181,16 +178,16 @@ int input_key_ctrl_init(void)
     if (pthread_create(&s_scan_thread, NULL, key_scan_entry, NULL) != 0)
     {
         s_scan_run = 0;
-        IKC_LOG_E("create key scan thread failed");
+        SC_LOG_E("create key scan thread failed");
         return -1;
     }
 
     s_inited = 1;
-    IKC_LOG_I("input_key_ctrl init ok (S1->UP S2->DOWN S3->OK, power reserved)");
+    SC_LOG_I("input_key_ctrl init ok (S1->UP S2->DOWN S3->OK, power reserved)");
     return 0;
 }
 
-void input_key_ctrl_deinit(void)
+void input_key_ctrl_uninit(void)
 {
     if (!s_inited)
     {
@@ -199,5 +196,5 @@ void input_key_ctrl_deinit(void)
     s_scan_run = 0;
     pthread_join(s_scan_thread, NULL);
     s_inited = 0;
-    IKC_LOG_I("input_key_ctrl deinit");
+    SC_LOG_I("input_key_ctrl deinit");
 }

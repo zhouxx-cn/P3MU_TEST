@@ -584,10 +584,10 @@ int32_t Xrs_Media_GetSubFrame(uint8_t **ppData, uint32_t *pu32Len, uint32_t *pu3
     memset(&stFrm, 0, sizeof(stFrm));
 
     SINT32 s32Ret = Vpss_Chn_Get_Frm(0, XRS_VPSS_GRP_ID, XRS_VPSS_SUB_CHN, &stFrm, s32TimeoutMs);
-    if (s32Ret < 0)
+    if (s32Ret != 0)
     {
-        /* 超时属正常现象（通道暂无新帧），不作为错误上报 */
-        return XRS_ERR_TIMEOUT;
+        XRS_LOG_E("Vpss_Chn_Get_Frm failed(%#x, VpssGrp=%d, VpssChn=%d)", s32Ret, XRS_VPSS_GRP_ID, XRS_VPSS_SUB_CHN);
+        return XRS_ERR_INTERNAL;
     }
 
     pthread_mutex_lock(&g_stMedia.mtx);

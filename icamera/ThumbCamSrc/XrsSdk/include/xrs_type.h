@@ -17,9 +17,9 @@ extern "C"
 
 /**
  * @brief 错误码基址
- * @note 沿用项目「模块错误码基址」约定（CircleQueue 使用 19000）
+ * @note 沿用项目「模块错误码基址」约定，从 0 开始递增
  */
-#define XRS_ERR_BASE (20000)
+#define XRS_ERR_BASE (0)
 
 #define XRS_OK (XRS_ERR_BASE + 0)               /* 成功 */
 #define XRS_ERR_PARAM (XRS_ERR_BASE + 1)        /* 参数错误 */

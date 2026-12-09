@@ -72,7 +72,7 @@ Xrs_Stream_RegisterSink(MyProducer, NULL);   /* 关键：把生产者注册进�
 音频 G711U
   AI → AENC(Chn0) → 回调 → 同一消费方（s32Stream 区分）
 子码流 240x320（不编码、不进队列）
-  VPSS(Chn1) → 拉模式取帧线程 → Xrs_VideoFrameCallback(NV12) → UI
+  VPSS(Chn1) → 业务侧取帧线程（Xrs_Media_GetSubFrame/ReleaseSubFrame 配对拉取）→ ui_video_refresh → UI
 Snapshot
   VPSS(临时 Chn2) → Vpss_Chn_Get_Frm → Venc_FrameEncToJpeg → 纯 JPEG
 ```
@@ -115,7 +115,6 @@ ini 中的参数在 `Xrs_Video_Init` / `Xrs_Audio_Init` 时读入，首次 `Star
 | | `Xrs_Stream_RegisterSink` | 注册码流消费方（替代直接依赖队列） |
 | `xrs_video.h` | `Xrs_Video_StartEncode` / `StopEncode` | 主码流按需启停 |
 | | `Xrs_Video_SetEncodeCodec` / `SetResolution` / `SetBitrate` / `SetFrameRate` / `SetGop` | **立即下发** |
-| | `Xrs_Video_StartSubStream(cb,user)` / `StopSubStream` | 子码流 NV12 回调给 UI |
 | `xrs_audio.h` | `Xrs_Audio_Start` / `Stop` / `SetCodec` / `SetSampleRate` / `SetVolume` / `GetVolume` | G711U |
 | `xrs_snapshot.h` | `Xrs_Snapshot_Capture` / `Release` | JPEG 需 Release |
 | `xrs_osd.h` | `Xrs_Osd_Enable` / `SetWatermark` / `SetTimeStamp` / `RefreshTimeStamp` / `SetPictureSize` | 编码流 OSD |
@@ -128,7 +127,9 @@ ini 中的参数在 `Xrs_Video_Init` / `Xrs_Audio_Init` 时读入，首次 `Star
 
 1. **主码流按需编码**：`StartEncode` 时才建立 VI/VPSS/VENC 通路并开编码，开机不占编码资源。
 2. **`StopEncode` 不清队列**：消费方仍需读完残留帧；状态机须先停取流再停编码。
-3. **子码流回调数据仅在回调期间有效**：基线 `Rel_Frm` 后立即回收，UI 跨帧持有必须自行拷贝。
+3. **子码流帧数据仅在 Release 前有效**：`Xrs_Media_GetSubFrame` 成功后必须配对
+   `Xrs_Media_ReleaseSubFrame`（否则 VPSS 通道缓冲耗尽阻塞）；UI 跨帧持有必须自行拷贝。
+   取帧线程由业务侧（SystemCtrl）自建，xrssdk 不建线程。
 4. **抓拍不受编码状态影响**：内部临时打开全分辨率 VPSS 通道，非录像态也能拍。
 5. **组帧全程不 malloc**：视频 2MB / 音频 8KB 静态缓冲，结构上无泄漏。
 6. **初始化失败逆序回滚**：任一步失败都回滚，不留半初始化状态。

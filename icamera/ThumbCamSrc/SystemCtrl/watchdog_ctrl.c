@@ -12,8 +12,8 @@
 #include "common_pub.h"
 #include "global_filepath.h"
 #include "mysystem.h"
-#include "LogManager.h"
 #include "global_macro.h"
+#include "sysctrl_common.h"
 
 //1 被监控任务总数为2，有效ID为0-1
 #define MAX_WATCH_TASK_ID (2)
@@ -87,13 +87,13 @@ static int watchdog_gettimeout(int *piTimeoutSec)
 {
     if ((g_tWatchdog.wdg_fd < 0) || (NULL == piTimeoutSec))
     {
-        OPEN_LOG_W("[WatchDog] gettimeout err, fd[%d]\n", g_tWatchdog.wdg_fd);
+        SC_LOG_W("[WatchDog] gettimeout err, fd[%d]\n", g_tWatchdog.wdg_fd);
         return -1;
     }
 
     if (ioctl(g_tWatchdog.wdg_fd, WDIOC_GETTIMEOUT, piTimeoutSec) != 0)
     {
-        OPEN_LOG_E("[WatchDog] WDIOC_GETTIMEOUT Error\n");
+        SC_LOG_E("[WatchDog] WDIOC_GETTIMEOUT Error\n");
         return -1;
     }
 
@@ -109,13 +109,13 @@ static int watchdog_settimeout(int iTimeoutSec)
 {
     if (g_tWatchdog.wdg_fd < 0)
     {
-        OPEN_LOG_W("[WatchDog] Close already\n");
+        SC_LOG_W("[WatchDog] Close already\n");
         return -1;
     }
 
     if (ioctl(g_tWatchdog.wdg_fd, WDIOC_SETTIMEOUT, &iTimeoutSec) != 0)
     {
-        OPEN_LOG_E("[WatchDog] WDIOC_SETTIMEOUT Error\n");
+        SC_LOG_E("[WatchDog] WDIOC_SETTIMEOUT Error\n");
         return -1;
     }
 
@@ -132,19 +132,19 @@ static int watchdog_feed(void)
 {
     if (g_tWatchdog.wdg_fd < 0)
     {
-        OPEN_LOG_W("[WatchDog] Close already\n");
+        SC_LOG_W("[WatchDog] Close already\n");
         return -1;
     }
 
     if ((g_tWatchdog.reboot_flag) || (access(NEED_REBOOT_FLAG, F_OK) == 0))
     {
-        OPEN_LOG_E("[WatchDog] Err!! reboot_flag[%d]\n", g_tWatchdog.reboot_flag);
+        SC_LOG_E("[WatchDog] Err!! reboot_flag[%d]\n", g_tWatchdog.reboot_flag);
         return -1;
     }
 
     if (ioctl(g_tWatchdog.wdg_fd, WDIOC_KEEPALIVE) != 0)
     {
-        OPEN_LOG_E("[WatchDog] WDIOC_KEEPALIVE Error\n");
+        SC_LOG_E("[WatchDog] WDIOC_KEEPALIVE Error\n");
         return -1;
     }
 
@@ -161,7 +161,7 @@ static int watchdog_open(void)
 
     if (g_tWatchdog.wdg_fd >= 0)
     {
-        OPEN_LOG_W("[WatchDog] Has Been Opend...\n");
+        SC_LOG_W("[WatchDog] Has Been Opend...\n");
         return 0;
     }
 
@@ -169,11 +169,11 @@ static int watchdog_open(void)
     iWdgFd = open(WATCHDOG_DEV, O_RDWR, 0);
     if (iWdgFd < 0)
     {
-        OPEN_LOG_E("[WatchDog] Open Error\n");
+        SC_LOG_E("[WatchDog] Open Error\n");
         return -1;
     }
 
-    OPEN_LOG_I("[WatchDog] Open Success <Fd=%d>\n", iWdgFd);
+    SC_LOG_I("[WatchDog] Open Success <Fd=%d>\n", iWdgFd);
     g_tWatchdog.wdg_fd = iWdgFd;
     return 0;
 }
@@ -190,7 +190,7 @@ static int watchdog_close(void)
 
     if (iFd < 0)
     {
-        OPEN_LOG_W("[WatchDog] Close already\n");
+        SC_LOG_W("[WatchDog] Close already\n");
         return 0;
     }
 
@@ -200,7 +200,7 @@ static int watchdog_close(void)
     iRet = ioctl(iFd, WDIOC_SETOPTIONS, &iEnableFlag);
     if (iRet < 0)
     {
-        OPEN_LOG_E("[WatchDog] WDIOC_SETOPTIONS Disable Error\n");
+        SC_LOG_E("[WatchDog] WDIOC_SETOPTIONS Disable Error\n");
         return -1;
     }
 
@@ -208,7 +208,7 @@ static int watchdog_close(void)
     close(iFd);
     g_tWatchdog.wdg_fd = -1;
 
-    OPEN_LOG_I("[WatchDog] Close Finish <Fd=%d>\n", iFd);
+    SC_LOG_I("[WatchDog] Close Finish <Fd=%d>\n", iFd);
     return 0;
 }
 
@@ -245,14 +245,14 @@ static void *thread_do_checkwatch(void *data)
                 {
                     continue;
                 }
-                OPEN_LOG_I("i=%d, TaskName[%s], NotifyCount=[%d]\n", i, g_tTaskMgr.task_info[i].task_name,
-                           g_tTaskMgr.task_info[i].notify_count);
+                SC_LOG_I("i=%d, TaskName[%s], NotifyCount=[%d]\n", i, g_tTaskMgr.task_info[i].task_name,
+                         g_tTaskMgr.task_info[i].notify_count);
 
                 //任务超时未通知，触发重启（RebootLinux内部不返回，持锁调用无影响）
                 if (g_tTaskMgr.task_info[i].notify_count <= 0)
                 {
                     g_tWatchdog.reboot_flag = 1;
-                    OPEN_LOG_E("[WATCH] Task[%d][%s] dead, reboot now\n", i, g_tTaskMgr.task_info[i].task_name);
+                    SC_LOG_E("[WATCH] Task[%d][%s] dead, reboot now\n", i, g_tTaskMgr.task_info[i].task_name);
                     RebootLinux(REBOOT_WATCHDOG);
                 }
 
@@ -288,25 +288,25 @@ int watchdog_addtask(int nMaxNotifyTimeSpace, int *pnTaskID, char *szTaskName)
 
     if (1 != g_tWatchdog.mod_inited)
     {
-        OPEN_LOG_E("[WATCH] watchdog_addtask() err, watchdog not inited\n");
+        SC_LOG_E("[WATCH] watchdog_addtask() err, watchdog not inited\n");
         return -1;
     }
 
     if (0 >= nMaxNotifyTimeSpace)
     {
-        OPEN_LOG_E("[WATCH] watchdog_addtask() err, nMaxNotifyTimeSpace = %d\n", nMaxNotifyTimeSpace);
+        SC_LOG_E("[WATCH] watchdog_addtask() err, nMaxNotifyTimeSpace = %d\n", nMaxNotifyTimeSpace);
         return -2;
     }
 
     if (NULL == pnTaskID)
     {
-        OPEN_LOG_E("[WATCH] watchdog_addtask() err, pnTaskID is NULL\n");
+        SC_LOG_E("[WATCH] watchdog_addtask() err, pnTaskID is NULL\n");
         return -3;
     }
 
     if ((NULL == szTaskName) || ('\0' == szTaskName[0]))
     {
-        OPEN_LOG_E("[WATCH] watchdog_addtask() err, szTaskName invalid\n");
+        SC_LOG_E("[WATCH] watchdog_addtask() err, szTaskName invalid\n");
         return -4;
     }
 
@@ -322,7 +322,7 @@ int watchdog_addtask(int nMaxNotifyTimeSpace, int *pnTaskID, char *szTaskName)
 
     if (i >= MAX_WATCH_TASK_ID)
     {
-        OPEN_LOG_E("[WATCH] watchdog_addtask() err, Task full, MaxID = %d\n", MAX_WATCH_TASK_ID);
+        SC_LOG_E("[WATCH] watchdog_addtask() err, Task full, MaxID = %d\n", MAX_WATCH_TASK_ID);
         pthread_mutex_unlock(&g_tTaskMgr.lock);
         return -5;
     }
@@ -336,7 +336,7 @@ int watchdog_addtask(int nMaxNotifyTimeSpace, int *pnTaskID, char *szTaskName)
     *pnTaskID = i;
     g_tTaskMgr.id_list[i] = 1;
 
-    OPEN_LOG_I("[WATCH] watchdog_addtask ok, TaskID[%d], TaskName[%s]\n", i, g_tTaskMgr.task_info[i].task_name);
+    SC_LOG_I("[WATCH] watchdog_addtask ok, TaskID[%d], TaskName[%s]\n", i, g_tTaskMgr.task_info[i].task_name);
     pthread_mutex_unlock(&g_tTaskMgr.lock);
 
     return 0;
@@ -353,13 +353,13 @@ int watchdog_removetask(int nTaskID)
 
     if (1 != g_tWatchdog.mod_inited)
     {
-        OPEN_LOG_E("[WATCH] watchdog_removetask() err, watchdog not inited\n");
+        SC_LOG_E("[WATCH] watchdog_removetask() err, watchdog not inited\n");
         return -1;
     }
 
     if ((nTaskID < 0) || (nTaskID >= MAX_WATCH_TASK_ID))
     {
-        OPEN_LOG_E("[WATCH] watchdog_removetask() err, nMaxTaskID = %d, nTaskID = %d\n", MAX_WATCH_TASK_ID, nTaskID);
+        SC_LOG_E("[WATCH] watchdog_removetask() err, nMaxTaskID = %d, nTaskID = %d\n", MAX_WATCH_TASK_ID, nTaskID);
         return -2;
     }
 
@@ -368,7 +368,7 @@ int watchdog_removetask(int nTaskID)
     if (0 == g_tTaskMgr.id_list[nTaskID])
     {
         pthread_mutex_unlock(&g_tTaskMgr.lock);
-        OPEN_LOG_E("[WATCH] watchdog_removetask() err, invalid nTaskID = %d\n", nTaskID);
+        SC_LOG_E("[WATCH] watchdog_removetask() err, invalid nTaskID = %d\n", nTaskID);
         return -3;
     }
 
@@ -380,7 +380,7 @@ int watchdog_removetask(int nTaskID)
 
     pthread_mutex_unlock(&g_tTaskMgr.lock);
 
-    OPEN_LOG_I("[WATCH] watchdog_removetask ok, TaskID[%d], TaskName[%s]\n", nTaskID, szTaskName);
+    SC_LOG_I("[WATCH] watchdog_removetask ok, TaskID[%d], TaskName[%s]\n", nTaskID, szTaskName);
     return 0;
 }
 
@@ -393,14 +393,13 @@ int watchdog_notify_tasklive(int nTaskID)
 {
     if (1 != g_tWatchdog.mod_inited)
     {
-        OPEN_LOG_E("[WATCH] watchdog_notify_tasklive() err, watchdog not inited\n");
+        SC_LOG_E("[WATCH] watchdog_notify_tasklive() err, watchdog not inited\n");
         return -1;
     }
 
     if ((nTaskID < 0) || (nTaskID >= MAX_WATCH_TASK_ID))
     {
-        OPEN_LOG_E("[WATCH] watchdog_notify_tasklive() err, nMaxTaskID = %d, nTaskID = %d\n", MAX_WATCH_TASK_ID,
-                   nTaskID);
+        SC_LOG_E("[WATCH] watchdog_notify_tasklive() err, nMaxTaskID = %d, nTaskID = %d\n", MAX_WATCH_TASK_ID, nTaskID);
         return -2;
     }
 
@@ -450,12 +449,12 @@ int watchdog_init(void)
     }
 
     watchdog_gettimeout(&iTimeoutSec);
-    OPEN_LOG_I("WATCH_Init iTimeoutSec[%d]\n", iTimeoutSec);
+    SC_LOG_I("WATCH_Init iTimeoutSec[%d]\n", iTimeoutSec);
 
     /* 3、创建检测线程 */
     if (pthread_create(&g_tWatchdog.thread_pid, NULL, thread_do_checkwatch, NULL) != 0)
     {
-        OPEN_LOG_E("[WATCH] Fail to create thread_do_checkwatch thread!\n");
+        SC_LOG_E("[WATCH] Fail to create thread_do_checkwatch thread!\n");
         watchdog_close();
         pthread_mutex_destroy(&g_tTaskMgr.lock);
         return -1;
@@ -495,7 +494,7 @@ int watchdog_uninit(void)
     {
         if (0 != g_tTaskMgr.id_list[i])
         {
-            OPEN_LOG_I("[WATCH] uninit remove TaskID[%d], TaskName[%s]\n", i, g_tTaskMgr.task_info[i].task_name);
+            SC_LOG_I("[WATCH] uninit remove TaskID[%d], TaskName[%s]\n", i, g_tTaskMgr.task_info[i].task_name);
         }
         memset(&g_tTaskMgr.task_info[i], 0, sizeof(T_TASKINFO));
         g_tTaskMgr.id_list[i] = 0;
@@ -509,13 +508,13 @@ int watchdog_uninit(void)
     }
     else
     {
-        OPEN_LOG_W("[WatchDog] reboot pending, keep watchdog running\n");
+        SC_LOG_W("[WatchDog] reboot pending, keep watchdog running\n");
     }
 
     /* 5、销毁互斥锁并复位模块状态 */
     pthread_mutex_destroy(&g_tTaskMgr.lock);
     g_tWatchdog.reboot_flag = 0;
 
-    OPEN_LOG_I("[WATCH] watchdog_uninit ok\n");
+    SC_LOG_I("[WATCH] watchdog_uninit ok\n");
     return 0;
 }

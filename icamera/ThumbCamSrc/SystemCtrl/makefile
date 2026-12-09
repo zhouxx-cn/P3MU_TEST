@@ -9,7 +9,14 @@
 include ../common.mak
 
 # 头文件补充
-INCPATH += -I../RShell -I../ThumbCamDemo
+INCPATH += -I../RShell
+
+# UI 接入
+INCPATH += -I../UI/ui_main -I../UI/ui_video -I../UI/ui_common -I../OpenSource/lvgl
+CFLAGS += -DLV_CONF_INCLUDE_SIMPLE
+# LVGL 头文件存在未定义的 LV_USE_* 条件编译宏，与 UI 模块一致关闭 -Wundef
+CFLAGS += -Wno-undef
+
 ifeq ($(SUPPORT_RTSP_DEBUG),yes)
 INCPATH += -I../RtspDebug
 endif

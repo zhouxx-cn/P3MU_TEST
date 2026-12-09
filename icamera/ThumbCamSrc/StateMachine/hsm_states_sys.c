@@ -10,6 +10,7 @@
 #include "eventhub.h"
 #include "eventhub_events.h"
 #include "xrs_video.h"
+#include "sysctrl_ui.h"
 
 /* ==================================================================================
  * 辅助函数（仅本文件使用，均在派发线程上下文调用）
@@ -128,6 +129,7 @@ static HSM_RET_T working_state_func(hsm_obj_t *me, hsm_event_t *e)
     switch (e->sig)
     {
     case HSM_ENTRY_SIG:
+        sysctrl_ui_start_pushstream();
         HWSLOT("WORKING enter");
         return HSM_HANDLED();
 
@@ -136,7 +138,7 @@ static HSM_RET_T working_state_func(hsm_obj_t *me, hsm_event_t *e)
         return HSM_TRAN(&idle_preview_state);
 
     case HSM_EXIT_SIG:
-        /* TODO(业务层): 停止全部定时器/外设 */
+        sysctrl_ui_stop_pushstream();
         HWSLOT("WORKING exit: shutdown");
         return HSM_HANDLED();
 

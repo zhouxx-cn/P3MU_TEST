@@ -5,8 +5,8 @@
  * 初始化顺序（失败时严格逆序回滚，不留半初始化状态）：
  *   配置 -> 码流组帧 -> 板级硬件(halmod) -> 业务模块 -> (媒体通路按需建立)
  *
- * 说明：VI/VPSS/VENC 通路不在 Init 时建立，而是由 video 在首次
- * StartEncode/StartSubStream 时按当前参数建立，避免开机即占用编码资源。
+ * 说明：VI/VPSS 通路在 Xrs_Video_Init（即本 Init）时按当前参数建立；
+ * VENC 编码通道由 video 在首次 StartEncode 时按需建立，避免开机即占用编码资源。
  *
  * 反初始化顺序与初始化相反：
  *   业务模块 -> 板级硬件 -> 码流组帧

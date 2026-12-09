@@ -31,7 +31,7 @@ extern "C"
 int input_key_ctrl_init(void);
 
 /** @brief 停止扫描线程并释放资源（进程退出时调用） */
-void input_key_ctrl_deinit(void);
+void input_key_ctrl_uninit(void);
 
 #ifdef __cplusplus
 }

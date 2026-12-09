@@ -11,7 +11,6 @@
 #include <stdio.h>
 #include <string.h>
 #include <pthread.h>
-#include <time.h>
 
 #include "xrs_video.h"
 #include "global_macro.h"
@@ -19,9 +18,6 @@
 #include "xrs_config.h"
 #include "xrs_stream.h"
 #include "xrs_log.h"
-
-/*! 子码流取帧线程：单次取帧阻塞超时（毫秒），决定线程响应停止的最长延迟 */
-#define XRS_SUB_PULL_TIMEOUT_MS (100)
 
 /*! VI 采集源分辨率上限兜底（sensor 未配置时使用主码流尺寸） */
 #define XRS_SRC_FPS_DEF (20)
@@ -32,7 +28,6 @@ typedef struct
     pthread_mutex_t mtx;
     int32_t bInited;
     int32_t bEncodeRunning;
-    int32_t bSubStreamRunning;
     int32_t s32Codec;
     uint32_t u32Width;
     uint32_t u32Height;
@@ -41,19 +36,11 @@ typedef struct
     uint32_t u32Gop;
     uint32_t u32SubWidth;
     uint32_t u32SubHeight;
-
-    /* 子码流取帧线程 */
-    pthread_t stSubThread;
-    int32_t bSubThreadValid;
-    int32_t bSubThreadStop;
-    Xrs_VideoFrameCallback pfnSubCb;
-    void *pSubUser;
 } XRS_VIDEO_S;
 
 static XRS_VIDEO_S g_stVideo = {.mtx = PTHREAD_MUTEX_INITIALIZER,
                                 .bInited = 0,
                                 .bEncodeRunning = 0,
-                                .bSubStreamRunning = 0,
                                 .s32Codec = XRS_VIDEO_CODEC_H265,
                                 .u32Width = 2304,
                                 .u32Height = 1296,
@@ -61,11 +48,7 @@ static XRS_VIDEO_S g_stVideo = {.mtx = PTHREAD_MUTEX_INITIALIZER,
                                 .u32Kbps = 4096,
                                 .u32Gop = 50,
                                 .u32SubWidth = 240,
-                                .u32SubHeight = 320,
-                                .bSubThreadValid = 0,
-                                .bSubThreadStop = 0,
-                                .pfnSubCb = NULL,
-                                .pSubUser = NULL};
+                                .u32SubHeight = 320};
 
 /*!
 *  @brief 用当前参数组装编码参数
@@ -115,56 +98,6 @@ static int32_t ApplyEncParamLocked(void)
     XRS_MEDIA_ENC_S stEnc;
     FillEncParam(&stEnc);
     return Xrs_Media_UpdateMainEncode(&stEnc);
-}
-
-/*!
-*  @brief 子码流取帧线程
-*  @param pArg 线程参数（未使用）
-*  @return NULL
-*  @note  VPSS 无回调接口，只能拉模式 + 自建线程；
-*         每帧 Get 成功后必须 Release 配对。
-*/
-static void *SubStreamThread(void *pArg)
-{
-    UNUSED(pArg);
-    PRT_TID_NAME("XrsSdk_SubStreamThread");
-
-    for (;;)
-    {
-        pthread_mutex_lock(&g_stVideo.mtx);
-        int32_t bStop = g_stVideo.bSubThreadStop;
-        int32_t bRunning = g_stVideo.bSubStreamRunning;
-        Xrs_VideoFrameCallback pfnCb = g_stVideo.pfnSubCb;
-        void *pUser = g_stVideo.pSubUser;
-        pthread_mutex_unlock(&g_stVideo.mtx);
-
-        if (bStop || !bRunning || (NULL == pfnCb))
-        {
-            break;
-        }
-
-        uint8_t *pData = NULL;
-        uint32_t u32Len = 0;
-        uint32_t u32W = 0;
-        uint32_t u32H = 0;
-        int32_t s32Ret = Xrs_Media_GetSubFrame(&pData, &u32Len, &u32W, &u32H, XRS_SUB_PULL_TIMEOUT_MS);
-        if (XRS_OK == s32Ret)
-        {
-            /* 回调在持锁外触发：避免 UI 回调内反向调用视频接口造成死锁 */
-            pfnCb(pData, u32Len, u32W, u32H, pUser);
-            Xrs_Media_ReleaseSubFrame();
-        }
-        else if ((XRS_ERR_TIMEOUT != s32Ret) && (XRS_ERR_NOT_INIT != s32Ret) && (XRS_ERR_STATE != s32Ret))
-        {
-            /* 取帧异常时短暂退避，避免线程空转占满 CPU */
-            struct timespec stDelay;
-            stDelay.tv_sec = 0;
-            stDelay.tv_nsec = 10 * 1000 * 1000;
-            nanosleep(&stDelay, NULL);
-        }
-    }
-
-    return NULL;
 }
 
 int32_t Xrs_Video_StartEncode(void)
@@ -335,89 +268,6 @@ int32_t Xrs_Video_SetGop(uint32_t gop)
     return s32Ret;
 }
 
-int32_t Xrs_Video_StartSubStream(Xrs_VideoFrameCallback pfnCb, void *pUser)
-{
-    if (NULL == pfnCb)
-    {
-        return XRS_ERR_PARAM;
-    }
-
-    pthread_mutex_lock(&g_stVideo.mtx);
-    if (!g_stVideo.bInited)
-    {
-        pthread_mutex_unlock(&g_stVideo.mtx);
-        return XRS_ERR_NOT_INIT;
-    }
-    if (g_stVideo.bSubStreamRunning)
-    {
-        pthread_mutex_unlock(&g_stVideo.mtx);
-        return XRS_OK;
-    }
-
-    g_stVideo.pfnSubCb = pfnCb;
-    g_stVideo.pSubUser = pUser;
-    g_stVideo.bSubThreadStop = 0;
-    g_stVideo.bSubStreamRunning = 1;
-
-    if (0 != pthread_create(&g_stVideo.stSubThread, NULL, SubStreamThread, NULL))
-    {
-        g_stVideo.bSubStreamRunning = 0;
-        g_stVideo.pfnSubCb = NULL;
-        g_stVideo.pSubUser = NULL;
-        pthread_mutex_unlock(&g_stVideo.mtx);
-        XRS_LOG_E("create sub stream thread failed");
-        return XRS_ERR_INTERNAL;
-    }
-    g_stVideo.bSubThreadValid = 1;
-    pthread_mutex_unlock(&g_stVideo.mtx);
-
-    XRS_LOG_I("sub stream start");
-    return XRS_OK;
-}
-
-int32_t Xrs_Video_StopSubStream(void)
-{
-    pthread_t stThread;
-    int32_t bNeedJoin = 0;
-
-    pthread_mutex_lock(&g_stVideo.mtx);
-    if (!g_stVideo.bInited)
-    {
-        pthread_mutex_unlock(&g_stVideo.mtx);
-        return XRS_ERR_NOT_INIT;
-    }
-
-    if (g_stVideo.bSubThreadValid)
-    {
-        /* 先置停止标志，再在锁外 join，避免线程无法取锁而死锁 */
-        g_stVideo.bSubThreadStop = 1;
-        g_stVideo.bSubStreamRunning = 0;
-        stThread = g_stVideo.stSubThread;
-        bNeedJoin = 1;
-        g_stVideo.bSubThreadValid = 0;
-    }
-    pthread_mutex_unlock(&g_stVideo.mtx);
-
-    if (bNeedJoin && !pthread_equal(pthread_self(), stThread))
-    {
-        pthread_join(stThread, NULL);
-    }
-    else if (bNeedJoin)
-    {
-        /* 在回调线程内调用 Stop：不能 join 自己，置停止标志后线程自然退出 */
-        pthread_detach(stThread);
-    }
-
-    pthread_mutex_lock(&g_stVideo.mtx);
-    g_stVideo.pfnSubCb = NULL;
-    g_stVideo.pSubUser = NULL;
-    g_stVideo.bSubThreadStop = 0;
-    pthread_mutex_unlock(&g_stVideo.mtx);
-
-    XRS_LOG_I("sub stream stop");
-    return XRS_OK;
-}
-
 int32_t Xrs_Video_GetSubStreamSize(uint32_t *pwWidth, uint32_t *phHeight)
 {
     if ((NULL == pwWidth) || (NULL == phHeight))
@@ -437,7 +287,7 @@ int32_t Xrs_Video_GetSubStreamSize(uint32_t *pwWidth, uint32_t *phHeight)
 *  @brief 视频模块初始化（由 Xrs_Sdk_Init 调用）
 *  @param pstConfig 配置结构体
 *  @return XRS_OK 成功
-*  @note  此处只读取参数，不建立硬件通路；通路在首次 StartEncode/StartSubStream 建立。
+*  @note  此处按当前参数建立 VI/VPSS 通路；VENC 编码通道在首次 StartEncode 建立。
 */
 XRS_INTERNAL int32_t Xrs_Video_Init(const void *pstConfig)
 {
@@ -496,14 +346,12 @@ XRS_INTERNAL int32_t Xrs_Video_DeInit(void)
     }
     pthread_mutex_unlock(&g_stVideo.mtx);
 
-    /* 先回收子码流线程，再停编码，最后关通路 */
-    Xrs_Video_StopSubStream();
+    /* 停编码，最后关通路 */
     Xrs_Video_StopEncode();
     Xrs_Media_Close();
 
     pthread_mutex_lock(&g_stVideo.mtx);
     g_stVideo.bEncodeRunning = 0;
-    g_stVideo.bSubStreamRunning = 0;
     g_stVideo.bInited = 0;
     pthread_mutex_unlock(&g_stVideo.mtx);
 
