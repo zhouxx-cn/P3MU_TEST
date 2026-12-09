@@ -8,6 +8,7 @@
 #include "hsm_internal.h"
 #include "eventhub.h"
 #include "eventhub_events.h"
+#include "xrs_video.h"
 
 /* ==================================================================================
  * 录像起停 ↔ UI 联动（状态壳阶段由 HSM 代发 MEDIA 域广播；
@@ -123,12 +124,14 @@ static HSM_RET_T rec_normal_state_func(hsm_obj_t *me, hsm_event_t *e)
              * 2. 启动主码流 VENC；
              * 3. 初始化预录制环形缓存；
              * 4. 启动 MP4 分片封装。 */
+        Xrs_Video_StartEncode();
         HWSLOT("REC_NORMAL enter: start record");
         rec_notify_start(THUMCAM_REC_SUB_NORMAL);
         return HSM_HANDLED();
 
     case HSM_EXIT_SIG:
         /* TODO(业务层): 停止 VENC；结束 MP4 写入；回收预录缓存 */
+        Xrs_Video_StopEncode();
         HWSLOT("REC_NORMAL exit: stop record");
         rec_notify_stop();
         return HSM_HANDLED();

@@ -134,14 +134,15 @@ extern hsm_t product_test_state; /* 产测模式（当前仅状态壳） */
 extern hsm_t working_state;      /* 整机工作超级父状态 */
 
 /* SYS_WORKING 子状态 */
-extern hsm_t idle_preview_state; /* 待机预览（常态） */
-extern hsm_t screen_saver_state; /* 屏保（只关背光，业务不停） */
-extern hsm_t sys_sleep_state;    /* 休眠（关 ISP/VENC/音频） */
-extern hsm_t rec_group_state;    /* 录像父状态 */
-extern hsm_t photo_group_state;  /* 拍照父状态 */
-extern hsm_t playback_state;     /* 文件回放 */
-extern hsm_t setting_menu_state; /* 设置菜单 */
-extern hsm_t usb_group_state;    /* USB 插入父状态 */
+extern hsm_t idle_preview_state;      /* 待机预览（常态） */
+extern hsm_t screen_dark_group_state; /* 暗态组（屏保/休眠共同父态，背光单点管理） */
+extern hsm_t screen_saver_state;      /* 屏保（业务不停） */
+extern hsm_t sys_sleep_state;         /* 休眠（关 ISP/VENC/音频） */
+extern hsm_t rec_group_state;         /* 录像父状态 */
+extern hsm_t photo_group_state;       /* 拍照父状态 */
+extern hsm_t playback_state;          /* 文件回放 */
+extern hsm_t setting_menu_state;      /* 设置菜单 */
+extern hsm_t usb_group_state;         /* USB 插入父状态 */
 
 /* REC_GROUP 子状态 */
 extern hsm_t rec_normal_state;      /* 普通录像（预录+分段+循环） */

@@ -9,8 +9,8 @@
 #include "hsm_internal.h"
 #include "eventhub.h"
 #include "eventhub_events.h"
-#include "xrs_video.h"
 #include "sysctrl_ui.h"
+#include "system_ctrl.h"
 
 /* ==================================================================================
  * 辅助函数（仅本文件使用，均在派发线程上下文调用）
@@ -61,8 +61,9 @@ static HSM_RET_T power_off_state_func(hsm_obj_t *me, hsm_event_t *e)
     switch (e->sig)
     {
     case HSM_ENTRY_SIG:
-        /* TODO(业务层): 全部媒体硬件下电（ISP/VENC/AUDIO/LCD）；DDR 低功耗 */
-        HWSLOT("POWER_OFF enter: system power off");
+        sysctrl_ui_stop_pushstream();    /* 关送显 */
+        sysctrl_set_backlight_enable(0); /* 灭屏 */
+        HSM_INFO("POWER_OFF enter: system power off");
         return HSM_HANDLED();
 
     case HSM_EXIT_SIG:
@@ -129,8 +130,9 @@ static HSM_RET_T working_state_func(hsm_obj_t *me, hsm_event_t *e)
     switch (e->sig)
     {
     case HSM_ENTRY_SIG:
+        sysctrl_set_backlight_enable(1);
         sysctrl_ui_start_pushstream();
-        HWSLOT("WORKING enter");
+        HSM_INFO("WORKING enter");
         return HSM_HANDLED();
 
     case HSM_INIT_SIG:
@@ -138,7 +140,6 @@ static HSM_RET_T working_state_func(hsm_obj_t *me, hsm_event_t *e)
         return HSM_TRAN(&idle_preview_state);
 
     case HSM_EXIT_SIG:
-        sysctrl_ui_stop_pushstream();
         HWSLOT("WORKING exit: shutdown");
         return HSM_HANDLED();
 

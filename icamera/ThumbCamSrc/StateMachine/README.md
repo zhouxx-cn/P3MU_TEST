@@ -82,8 +82,9 @@ top_state（引擎内置根，兜底吞掉一切未处理事件）
 ├── PRODUCT_TEST             产测模式（上电检测SD产测标记；当前仅状态壳）
 └── WORKING【超级父：SD拔出/低电/过热/长按关机/自动关机 统一处理】
     ├── IDLE_PREVIEW         待机预览（EXIT 不关 ISP → 录像快起）
-    ├── SCREEN_SAVER         屏保：只关背光，业务不停，唤醒回原状态
-    ├── SYS_SLEEP            休眠：关 ISP/VENC/音频，任意键唤醒回预览
+    ├── SCREEN_DARK_GROUP    暗态组：屏保/休眠共同父态，背光亮灭单点管理
+    │   ├── SCREEN_SAVER     屏保：业务不停，唤醒回原状态（组内互迁灯不闪）
+    │   └── SYS_SLEEP        休眠：关 ISP/VENC/音频，任意键唤醒回预览
     ├── REC_GROUP            录像父：屏蔽休眠、允许屏保、停止录像统一入口
     │   ├── REC_NORMAL       普通录像（预录 + 分段 + 循环）
     │   ├── REC_TIMELAPSE    延时缩时录像（MSG_REC_START 子模式进入）
@@ -107,6 +108,7 @@ top_state（引擎内置根，兜底吞掉一切未处理事件）
 | 录像屏蔽休眠 | REC_GROUP 对 `MSG_SLEEP_TIMEOUT` 返回 UNHANDLED，WORKING 丢弃 |
 | 录像允许屏保 | REC_GROUP 对 `MSG_SAVER_TIMEOUT` 用 `HSM_TRAN_KEEP` 跳 SCREEN_SAVER：业务状态链**不退出**，录像不中断 |
 | 屏保唤醒回原状态 | SCREEN_SAVER 用 `HSM_RESUME` 恢复：只发屏保的 EXIT，**不重发**业务链 ENTRY，录像不重启 |
+| 暗态背光单点管理 | 屏保/休眠同挂 `SCREEN_DARK_GROUP`：背光只在组 ENTRY（灭）/ EXIT（亮）切换，组内互迁（SAVER↔SLEEP）零回调，杜绝"退出屏保开灯→进休眠又关灯"的闪屏 |
 | 屏保下的业务事件 | 引擎在事件上浮时把叠加态未处理的事件先交给被保留的业务链（分片结束/停录不会丢） |
 | USB 插入 | 任意状态插 USB → 停止当前业务（录像则停录）→ 切 USB_GROUP（WORKING 兜底） |
 | USB 禁录像 | USB_GROUP 父状态吞掉 REC/PHOTO/模式切换类意图并发布 OP_REJECTED 回执 |
@@ -195,12 +197,23 @@ HSM_RESUME();                         /* 恢复被保留的业务状态：不重
   屏保超时 → `HSM_TRAN_KEEP(&screen_saver_state)`（叠加进入，本状态链不退出）；
   休眠超时 → `SYS_SLEEP`；`MSG_PAGE_BACK` 恢复参数中的拍摄模式。
 
+### SCREEN_DARK_GROUP【暗态组：屏保/休眠共同父态】
+
+- Enter：关 LCD 背光（亮屏态进入暗态的唯一背光动作）。
+- Exit：开 LCD 背光（唤醒回业务态 / 切关机）。
+- 设计理由：背光是"暗态"的**状态属性**而不是叶子的转换副作用——
+  屏保↔休眠组内互迁时组 ENTRY/EXIT 不触发，灯保持灭不闪屏；
+  新增暗态（如低电灭屏）挂进本组即自动继承背光策略。
+- 注意：暗态中长按关机时组 EXIT 会先开灯，`POWER_OFF` 的 ENTRY 再关掉
+  （关机序列的一部分）。
+
 ### SCREEN_SAVER 屏保（叠加态，机制详见第 3 节）
 
-- Enter：引擎已把业务状态链存入 `me->saved`；关闭 LCD 背光；
-  ISP/VENC/AAC **保持不变**（业务链 EXIT 不触发）；屏保计时停止，
-  重置休眠/自动关机计时器。
-- Exit：打开背光；唤醒用 `HSM_RESUME()` 回被保留的业务链
+- Enter：引擎已把业务状态链存入 `me->saved`；背光由 `SCREEN_DARK_GROUP`
+  的 ENTRY 关闭（本状态不碰背光）；ISP/VENC/AAC **保持不变**
+  （业务链 EXIT 不触发）；屏保计时停止，重置休眠/自动关机计时器。
+- Exit：背光由 `SCREEN_DARK_GROUP` 的 EXIT 恢复（组内切休眠时不误开灯）；
+  唤醒用 `HSM_RESUME()` 回被保留的业务链
   （可能是 IDLE_PREVIEW / REC_NORMAL / PLAYBACK 等任意状态）。
 - 叠加期事件路由：屏保不关心的业务事件（分片完成、停录等）由引擎交给
   被保留的业务链处理，不会被屏保吞掉。
@@ -211,7 +224,8 @@ HSM_RESUME();                         /* 恢复被保留的业务状态：不重
 
 ### SYS_SLEEP 休眠低功耗
 
-- Enter：熄屏；关闭 ISP/VENC/AAC；维持电池检测、按键检测。
+- Enter：关闭 ISP/VENC/AAC；维持电池检测、按键检测
+  （熄屏由 `SCREEN_DARK_GROUP` 的 ENTRY 完成）。
 - Exit：按键唤醒回 `IDLE_PREVIEW`，重新打开 ISP 预览通路。
 - 入口：只有 IDLE_PREVIEW 无操作超时才进；**录像家族屏蔽此事件**
   （上浮到 WORKING 被丢弃）。

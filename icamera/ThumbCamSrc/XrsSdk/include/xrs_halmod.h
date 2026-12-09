@@ -59,6 +59,13 @@ int32_t Xrs_HalMod_GetResetKeyStatus(int32_t *ps32KeyState);
  */
 int32_t Xrs_HalMod_GetCallKeyStatus(int32_t *ps32CallState, int32_t *ps32HangupState);
 
+/**
+ * @brief 设置背光亮度
+ * @param level 背光亮度，0-100
+ * @return XRS_OK 成功；其他为错误码
+ */
+int32_t Xrs_HalMod_SetBackLightLevel(int level);
+
 #ifdef __cplusplus
 }
 #endif

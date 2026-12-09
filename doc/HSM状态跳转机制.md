@@ -28,8 +28,11 @@ top_state（根：永不退出，吞掉一切未处理事件，无 ENTRY/EXIT �
 └── WORKING            ◆复合态 · INIT → IDLE_PREVIEW
     │
     ├── IDLE_PREVIEW   ★默认子态（常态，开机终点）
-    ├── SCREEN_SAVER   ●叶子 · 叠加态（TRAN_KEEP 进 / RESUME 出）
-    ├── SYS_SLEEP      ●叶子 · 休眠
+    │
+    ├── SCREEN_DARK_GROUP  ◇结构组（背光亮灭单点管理：ENTRY 灭 / EXIT 亮）
+    │   ├── SCREEN_SAVER   ●叶子 · 叠加态（TRAN_KEEP 进 / RESUME 出）
+    │   └── SYS_SLEEP      ●叶子 · 休眠
+    │
     ├── PLAYBACK       ●叶子 · 回放
     ├── SETTING_MENU   ●叶子 · 设置
     │
@@ -167,16 +170,30 @@ top_state 永不退出（一切路径的公共终点）
 REC_NORMAL --HSM_TRAN_KEEP(&screen_saver_state)--> SCREEN_SAVER
 
   EXIT  : （0 次！saved = REC_NORMAL，录像链保持运行）
-  ENTRY : SCREEN_SAVER
+  ENTRY : SCREEN_DARK_GROUP → SCREEN_SAVER   ← 暗态组 ENTRY 先关背光
   INIT  : SCREEN_SAVER（叶子）
 
 任意键唤醒：
 SCREEN_SAVER --HSM_RESUME()--> REC_NORMAL
 
-  EXIT  : SCREEN_SAVER
+  EXIT  : SCREEN_SAVER → SCREEN_DARK_GROUP   ← 组 EXIT 后开背光
   ENTRY : （不重发！saved 链无缝续上，录像不重启）
 
 叠加期间业务事件不丢：引擎派发时未处理事件先交 saved 链处理
+```
+
+### 例 7 · 组内互迁：屏保超时进休眠（背光不闪的关键）
+
+```
+SCREEN_SAVER --HSM_TRAN(&sys_sleep_state)--> SYS_SLEEP
+
+  EXIT  : SCREEN_SAVER                ← 只退叠加叶子
+  ENTRY : SYS_SLEEP
+  INIT  : SYS_SLEEP（叶子）
+
+LCA = SCREEN_DARK_GROUP：组的 ENTRY/EXIT 不触发，背光保持灭。
+若两态同挂 WORKING（旧结构），屏保 EXIT 开灯 + 休眠 ENTRY 关灯会闪一下——
+这正是暗态组存在的理由：背光作为组的状态属性，组内互迁零切换。
 ```
 
 ---

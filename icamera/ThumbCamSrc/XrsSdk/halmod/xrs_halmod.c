@@ -186,3 +186,32 @@ int32_t Xrs_HalMod_GetCallKeyStatus(int32_t *ps32CallState, int32_t *ps32HangupS
     pthread_mutex_unlock(&g_stHal.mtx);
     return XRS_OK;
 }
+
+int32_t Xrs_HalMod_SetBackLightLevel(int level)
+{
+    int s32Ret = 0;
+    HALMOD_LIGHT_ATTR_S LightAttr = {0};
+
+    pthread_mutex_lock(&g_stHal.mtx);
+    if (!g_stHal.bInited)
+    {
+        pthread_mutex_unlock(&g_stHal.mtx);
+        return XRS_ERR_NOT_INIT;
+    }
+
+    LightAttr.Type = LIGHT_TYPE_BACK;
+    LightAttr.Action = level ? HALMOD_LIGHT_ACTION_ON : HALMOD_LIGHT_ACTION_OFF;
+    LightAttr.Data = level;
+    LightAttr.FrqKHZ = 20;
+
+    s32Ret = HalMod_Set_LightAttr(0, LightAttr);
+    if (s32Ret < 0)
+    {
+        XRS_LOG_E("HalMod_Set_LightAttr failed!\n");
+        pthread_mutex_unlock(&g_stHal.mtx);
+        return XRS_ERR_INTERNAL;
+    }
+
+    pthread_mutex_unlock(&g_stHal.mtx);
+    return XRS_OK;
+}

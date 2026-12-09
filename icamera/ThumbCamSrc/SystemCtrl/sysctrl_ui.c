@@ -45,15 +45,9 @@ typedef struct
     int32_t bThreadCreated;      /* 线程已创建（init 成功后置 1） */
     volatile int32_t bThreadRun; /* 线程存活标志（仅 uninit 置 0） */
     int32_t bPushEnable;         /* 推流使能（1=喂流中） */
-} SYSCTRL_PUSH_UI_S;
+} SYSCTRL_UI_S;
 
-/*! 系统控制总状态：后续新增模块控制逻辑在此扩展子结构 */
-typedef struct
-{
-    SYSCTRL_PUSH_UI_S stPushUi;
-} SYSCTRL_CTRL_S;
-
-static SYSCTRL_CTRL_S s_stCtrl = {.stPushUi = {.stMtx = PTHREAD_MUTEX_INITIALIZER, .stCond = PTHREAD_COND_INITIALIZER}};
+static SYSCTRL_UI_S s_stCtrl = {.stMtx = PTHREAD_MUTEX_INITIALIZER, .stCond = PTHREAD_COND_INITIALIZER};
 
 /**
  * @brief 子码流取帧线程：init 创建常驻，start 后轮询 xrs_media 取 NV12 帧推给 UI
@@ -65,7 +59,7 @@ static void *pushstream_thread_entry(void *arg)
     (void)arg;
     PRT_TID_NAME("sysctrl_pushstream");
 
-    SYSCTRL_PUSH_UI_S *pstUi = &s_stCtrl.stPushUi;
+    SYSCTRL_UI_S *pstUi = &s_stCtrl;
     uint32_t seq = 0;
 
     while (pstUi->bThreadRun)
@@ -134,7 +128,7 @@ int sysctrl_ui_init(void)
     }
 
     /** 初始化并启动 UI 推流子程：init 创建常驻，start 后轮询 xrs_media 取 NV12 帧推给 UI */
-    SYSCTRL_PUSH_UI_S *pstUi = &s_stCtrl.stPushUi;
+    SYSCTRL_UI_S *pstUi = &s_stCtrl;
     pthread_mutex_lock(&pstUi->stMtx);
     if (pstUi->bThreadCreated)
     {
@@ -161,7 +155,7 @@ int sysctrl_ui_init(void)
 void sysctrl_ui_uninit(void)
 {
     /* 反初始化 UI 推流子程：stop/uninit 时被唤醒 */
-    SYSCTRL_PUSH_UI_S *pstUi = &s_stCtrl.stPushUi;
+    SYSCTRL_UI_S *pstUi = &s_stCtrl;
     pthread_mutex_lock(&pstUi->stMtx);
     if (!pstUi->bThreadCreated)
     {
@@ -184,7 +178,7 @@ void sysctrl_ui_uninit(void)
 
 int sysctrl_ui_start_pushstream(void)
 {
-    SYSCTRL_PUSH_UI_S *pstUi = &s_stCtrl.stPushUi;
+    SYSCTRL_UI_S *pstUi = &s_stCtrl;
 
     pthread_mutex_lock(&pstUi->stMtx);
     if (!pstUi->bThreadCreated)
@@ -209,7 +203,7 @@ int sysctrl_ui_start_pushstream(void)
 
 void sysctrl_ui_stop_pushstream(void)
 {
-    SYSCTRL_PUSH_UI_S *pstUi = &s_stCtrl.stPushUi;
+    SYSCTRL_UI_S *pstUi = &s_stCtrl;
 
     pthread_mutex_lock(&pstUi->stMtx);
     if (!pstUi->bPushEnable)

@@ -1,9 +1,11 @@
 /**
  * @file    hsm_states_preview.c
- * @brief   预览与省电状态（待机/屏保/休眠）
+ * @brief   预览与省电状态（暗态组/待机/屏保/休眠）
  */
 
 #include <stdint.h>
+#include "sysctrl_ui.h"
+#include "system_ctrl.h"
 #include "thumcam_hsm.h"
 #include "hsm_internal.h"
 #include "eventhub.h"
@@ -117,7 +119,45 @@ hsm_t idle_preview_state = {
 };
 
 /* ==================================================================================
- * SCREEN_SAVER 屏保：只关背光，ISP/VENC 不动；业务（录像）无缝续跑
+ * SCREEN_DARK_GROUP 暗态组（纯结构组）：屏保/休眠的共同父态
+ *
+ * 背光亮灭是"暗态"的状态属性，统一收敛到组 ENTRY/EXIT 单点管理：
+ *   - 组 ENTRY（亮屏态 → 暗态）：关背光；
+ *   - 组 EXIT（暗态 → 亮屏态/关机）：开背光；
+ *   - 组内互迁（屏保↔休眠）不重触发组 ENTRY/EXIT，灯保持灭，
+ *     杜绝旧结构"屏保 EXIT 开灯 → 休眠 ENTRY 再关灯"的闪屏；
+ *   - 新增暗态（如低电灭屏）挂到本组下即自动继承背光策略。
+ * 注意：暗态中长按关机时组 EXIT 会先开灯，POWER_OFF 的 ENTRY 随即关掉。
+ * 纯结构组：不写 INIT、不作 HSM_TRAN 目标，业务事件全部上浮给子态。
+ * ================================================================================== */
+static HSM_RET_T screen_dark_group_state_func(hsm_obj_t *me, hsm_event_t *e)
+{
+    (void)me;
+    switch (e->sig)
+    {
+    case HSM_ENTRY_SIG:
+        sysctrl_set_backlight_enable(0);
+        HWSLOT("SCREEN_DARK_GROUP enter");
+        return HSM_HANDLED();
+
+    case HSM_EXIT_SIG:
+        sysctrl_set_backlight_enable(1);
+        HWSLOT("SCREEN_DARK_GROUP exit");
+        return HSM_HANDLED();
+
+    default:
+        return HSM_UNHANDLED();
+    }
+}
+
+hsm_t screen_dark_group_state = {
+    .name = "SCREEN_DARK_GROUP",
+    .parent = &working_state,
+    .state_func = HSM_STATE_FUNC(screen_dark_group_state_func),
+};
+
+/* ==================================================================================
+ * SCREEN_SAVER 屏保：背光由暗态组管理，ISP/VENC 不动；业务（录像）无缝续跑
  *
  * 屏保是"叠加态"：进入时用 HSM_TRAN_KEEP，引擎不会退出源业务状态链，
  * 因此录像态进屏保时 REC_NORMAL/REC_GROUP 的 EXIT 不会被执行 —— 录像不中断。
@@ -130,12 +170,12 @@ static HSM_RET_T screen_saver_state_func(hsm_obj_t *me, hsm_event_t *e)
     {
     case HSM_ENTRY_SIG:
         /* me->saved 由 HSM_TRAN_KEEP 保存，即进入屏保前的业务状态 */
-        /* TODO(业务层): 关闭 LCD 背光；ISP/VENC/AAC 保持现状（业务未退出） */
+        /* 背光由 SCREEN_DARK_GROUP 的 ENTRY 统一关闭；ISP/VENC/AAC 保持现状（业务未退出） */
         HWSLOT("SCREEN_SAVER enter, keep=%s", me->saved ? me->saved->name : "NULL");
         return HSM_HANDLED();
 
     case HSM_EXIT_SIG:
-        /* TODO(业务层): 打开 LCD 背光 */
+        /* 背光由 SCREEN_DARK_GROUP 的 EXIT 统一恢复（组内切休眠时不误开灯） */
         HWSLOT("SCREEN_SAVER exit");
         return HSM_HANDLED();
 
@@ -177,12 +217,12 @@ static HSM_RET_T screen_saver_state_func(hsm_obj_t *me, hsm_event_t *e)
 
 hsm_t screen_saver_state = {
     .name = "SCREEN_SAVER",
-    .parent = &working_state,
+    .parent = &screen_dark_group_state,
     .state_func = HSM_STATE_FUNC(screen_saver_state_func),
 };
 
 /* ==================================================================================
- * SYS_SLEEP 休眠：关 ISP/VENC/音频，任意按键唤醒回预览
+ * SYS_SLEEP 休眠：背光由暗态组管理；本态关 ISP/VENC/音频，任意按键唤醒回预览
  * ================================================================================== */
 static HSM_RET_T sys_sleep_state_func(hsm_obj_t *me, hsm_event_t *e)
 {
@@ -190,13 +230,13 @@ static HSM_RET_T sys_sleep_state_func(hsm_obj_t *me, hsm_event_t *e)
     switch (e->sig)
     {
     case HSM_ENTRY_SIG:
-        /* TODO(业务层): LCD 熄屏；关闭 ISP/VENC/AAC；
-             * 维持电池检测、按键检测 */
-        HWSLOT("SYS_SLEEP enter");
+        sysctrl_ui_stop_pushstream(); /* 关送显 */
+        HSM_INFO("SYS_SLEEP enter");
         return HSM_HANDLED();
 
     case HSM_EXIT_SIG:
-        /* TODO(业务层): 唤醒由 IDLE_PREVIEW 的 ENTRY 重新开 ISP 通路 */
+        sysctrl_ui_start_pushstream(); /* 开送显 */
+        HSM_INFO("SYS_SLEEP exit");
         return HSM_HANDLED();
 
     case MSG_USER_ACTIVITY:
@@ -217,6 +257,6 @@ static HSM_RET_T sys_sleep_state_func(hsm_obj_t *me, hsm_event_t *e)
 
 hsm_t sys_sleep_state = {
     .name = "SYS_SLEEP",
-    .parent = &working_state,
+    .parent = &screen_dark_group_state,
     .state_func = HSM_STATE_FUNC(sys_sleep_state_func),
 };

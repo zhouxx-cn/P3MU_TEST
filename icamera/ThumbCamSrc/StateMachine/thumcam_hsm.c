@@ -579,6 +579,7 @@ void ThumCam_HSM_DumpInfo(thumcam_info_print_cb print)
         {"IDLE_PREVIEW", &idle_preview_state}, {"SYS_WORKING", &working_state},
         {"REC_GROUP", &rec_group_state},       {"PHOTO_GROUP", &photo_group_state},
         {"PLAYBACK", &playback_state},         {"SETTING_MENU", &setting_menu_state},
+        {"SCREEN_DARK_GROUP", &screen_dark_group_state},
         {"SCREEN_SAVER", &screen_saver_state}, {"SYS_SLEEP", &sys_sleep_state},
         {"USB_GROUP", &usb_group_state},       {"POWER_OFF", &power_off_state},
         {"PRODUCT_TEST", &product_test_state},

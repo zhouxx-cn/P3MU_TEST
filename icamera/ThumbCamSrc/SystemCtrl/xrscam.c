@@ -114,7 +114,7 @@ int main(void)
 
     /* 开启主码流编码, 音视频帧开始进入 CircleQueue 供录像消费。
     * 注: 生产环境应由录像状态机按需启停, 此处为打通链路在启动时常开。 */
-    Xrs_Video_StartEncode();
+    // Xrs_Video_StartEncode();
 #endif
 
     while (1)
