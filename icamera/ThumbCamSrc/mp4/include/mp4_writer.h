@@ -9,6 +9,13 @@ extern "C" {
 
 typedef struct MP4Writer MP4Writer;
 
+/* 录像文件的视频编码类型，在 Create 时确定，整个文件保持一致 */
+typedef enum
+{
+    MP4_VIDEO_CODEC_H264 = 0, /* H.264 / AVC，sample entry 为 avc1 */
+    MP4_VIDEO_CODEC_H265 = 1  /* H.265 / HEVC，sample entry 为 hvc1 */
+} MP4VideoCodec;
+
 typedef struct
 {
     int          width;      /* 编码宽度，0=从 SPS 自动解析 */
@@ -27,19 +34,20 @@ typedef struct
 
 /*
  * 创建 MP4 写入句柄。
+ * @param codec 视频编码类型：H.264 写 avc1/avcC，H.265 写 hvc1/hvcC
  * @note 内部使用 fMP4(分片 MP4) 布局：ftyp + moov + 循环(moof + mdat)。
  *       每个分片都是自包含索引，异常掉电后已落盘的分片可以直接播放。
  * @return 成功返回句柄，失败返回 NULL
  */
 MP4Writer *MP4Writer_Create(const char *path, const MP4WriterInfo *info,
-                            const MP4WriterConfig *cfg);
+                            const MP4WriterConfig *cfg, MP4VideoCodec codec);
 
 /*
  * 写入一帧数据（不做二次编码）。
- *   - keyframe > 0：H.264 I 帧
- *   - keyframe = 0：H.264 非 I 帧
+ *   - keyframe > 0：视频 I/IRAP 帧
+ *   - keyframe = 0：视频非 I 帧
  *   - keyframe < 0：AAC 音频帧（带 ADTS 头或裸 AAC 均可，写入独立音轨）
- * 视频固定封装为 H.264(avc1)，音频固定封装为 AAC(mp4a)，
+ * 视频编码由 Create 时传入的 codec 决定，音频固定封装为 AAC(mp4a)，
  * 无音频输入时 Close 会自动补静音 AAC，保证输出始终带音轨。
  * @param pts_us   显示时间戳(微秒)
  * @param dts_us   解码时间戳(微秒)

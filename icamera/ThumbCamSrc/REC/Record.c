@@ -1,8 +1,7 @@
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
+#include <stdlib.h>
 #include <time.h>
-#include <errno.h>
 #include <unistd.h>
 #include <pthread.h>
 #include <sys/types.h>
@@ -20,10 +19,11 @@
 #include <signal.h>
 #include "mp4_writer.h"
 #include "mp4_common.h"   /* MP4_MAX_FRAME_SIZE 等公共常量 */
-#include "common.h"
 #include "global_macro.h"
 #include "LogManager.h"
 #include "Record.h"
+#include "CQAdapter.h"
+#include "common_pub.h"
 
 #define REC_ERR(format...)              LOG_E(LOG_MODULE_SD, format)
 #define REC_WRAN(format...)             LOG_W(LOG_MODULE_SD, format)
@@ -34,8 +34,6 @@
 
 /* 该宏用来控制MEM调试打印信息 */
 #define MEM_DBG_INF
-
-static char* g_frame_data = NULL;
 
 static pthread_mutex_t memrecord_write_lock = PTHREAD_MUTEX_INITIALIZER;
 
@@ -52,16 +50,9 @@ static int g_encode_type = 1; // 0:H264  1:H265
 
 static char g_out_avi_file[128] = {0};
 
-static sem_t g_semTrigRecordOverCallBackThread;
-
 static unsigned int g_need_update_file  = 0;
 static unsigned int g_need_record         = 0;
-static unsigned int g_b_first_frame       = 1;
-static unsigned int g_rec_start_time     = 0;
-static unsigned int g_b_first_set_codec = 1;
-static int g_usr_record_type = -1;  //用户录像类型  0-连续录像,1-事件录像
-static int g_usr_record_enable = -1; //用户录像使能
-
+static CQ_ADAPTER_USER g_RecordUser = 0;
 // Http event触发录像完毕之后，发送消息的回调函数
 int (*m_TrigRecordOverCallBack)(unsigned char *) = NULL;
 
@@ -80,9 +71,11 @@ typedef struct tagThreadList{
 #define MAX_SEARCH_DAY           (365)
 #define DAY_TIME_STAMP_SEC       (86400)   // 24*60*60
 #define MAX_FILE_NUM             ((DAY_TIME_STAMP_SEC/EVENT_RECORD_LATEST_SECONDS) + 30) // 增加一些余量
+#define		I_FRAME						(0x01)
+#define		P_FRAME						(0x02)
+#define		AUDIO_FRAME					(0x08)
 
 /* ============================================================================
- * MP4 循环录像相关（Readme 新需求）
  * ----------------------------------------------------------------------------
  * 只按录像时长自动切片，切片间隔由 g_mp4_segment_duration_sec 控制，
  * 上层可通过 SDOPS_SetMp4SegmentDuration 动态调整。
@@ -484,49 +477,7 @@ static int REC_CloseCurrentSegment(void)
     return flush_ret;
 }
 
-/* ============================================================================
- * SD_OPS 模块设计文档 —— MP4 循环录像改造
- * ----------------------------------------------------------------------------
- * 【背景】
- *   本文件原有 WriteDataToSdCard 使用 AVI 容器（InitAviActionMode +
- *   WriteFrameToAvi + StopAviAction），切片条件包含「定时录像时长 /
- *   事件录像时长 / 录像类型切换 / 跨天对时」等多重规则。
- *   本次改造把底层容器换成 MP4（fMP4 分片格式），切片逻辑简化为
- *   单一条件：累计录像时长 >= 可配置阈值 g_mp4_segment_duration_sec。
- *
- * 【核心设计】
- *   1) 复用 modules/mp4 的 MP4Writer 系列接口（Create/WriteFrame/
- *      Flush/Close/Destroy），不重新造 MP4 封装轮子，也不依赖 ffmpeg；
- *   2) MP4Writer 内部使用 fMP4（ftyp + moov + 循环(moof+mdat) + mfra）
- *      布局：moov 在首帧前写入并 fsync，每个分片的 moof 索引与数据
- *      一起落盘，掉电后已写入分片可独立播放（参考 untrunc 原理）；
- *   3) 小批量帧缓存 + 周期性 fsync 由 MP4WriterConfig 控制：
- *      max_samples=30 / max_bytes=512KB / max_duration_ms=2000 /
- *      sync_interval_ms=2000，适配 SD 卡写入特性；
- *   4) 文件路径：<挂载点>/video/YYYYMMDD/rec_YYYYMMDD_HHMMSS.mp4；
- *   5) 只保留「时长达到阈值」这一种切分片条件，录像类型切换、跨天
- *      等规则暂不参与切分片（由上层业务自行按需调用 need_update_file
- *      强制切文件）；
- *   6) 时间戳归一化：以分片首帧的绝对时间戳(微秒)为 DTS 零点，
- *      后续帧 DTS/PTS = 绝对时间 - 首帧绝对时间，保证 MP4 时间轴单调。
- *
- * 【全局变量入口】
- *   - g_mp4_segment_duration_sec : 切片时长阈值，SDOPS_SetMp4SegmentDuration()
- *
- * 【异常保护】
- *   - NULL 入参 / SD 卡未初始化 / 格式化中 / 不可写：直接返回 -1 或 0，
- *     不做任何 MP4 操作；
- *   - MP4Writer_WriteFrame 返回 -1：立刻 Close+Destroy 当前句柄，
- *     重置内部状态，返回 -1；上层收到错误后停止录像即可；
- *   - CreateDirent / MP4Writer_Create 失败：返回 -1，句柄保持 NULL；
- *   - 句柄释放：切分片/错误/退出时统一 Close+Destroy，并置 NULL，
- *     避免悬挂指针与内存泄漏。
- * 
- * ============================================================================
- */
-
-/* 本文件原有 WriteDataToSdCard 的 AVI 实现已整体替换为下面的 MP4 循环录像版本。 */
-/*@breif WriteDataToSdCard MP4 循环录像帧写入
+/*@breif REC_WriteData MP4 循环录像帧写入
  *@param [IN]  frame_size 一帧数据的大小
  *@param [IN]  frame_buffer 帧数据(H.264 Annex-B 裸流)
  *@param [IN]  frame_head 帧头信息
@@ -542,8 +493,7 @@ extern int REC_WriteData(int frame_size,                            /* 一帧数
                                       unsigned char *frame_head,           /* 帧头buffer */
                                       unsigned int *need_update_file,      /* 是否需要马上更新文件 */
                                       unsigned int *avi_file_write_over,   /* 当前文件是否写完毕 */
-                                      char *out_avi_file,                  /* 新生成的文件名 */
-                                      unsigned int *rec_start_time)         /* 新分片录像的开始时间 */
+                                      char *out_avi_file)                  /* 新生成的文件名 */
 {
     int y = 0, mon = 0, d = 0, h = 0, min = 0, s = 0;
     int64_t      cur_abs_us = 0;       /* 当前帧绝对时间(微秒) */
@@ -560,7 +510,7 @@ extern int REC_WriteData(int frame_size,                            /* 一帧数
     char         full_path[MAX_NAME_STR] = {0};
     MP4WriterInfo   info;
     MP4WriterConfig cfg;
-    H264DATAPACKETHEADER *pRawHead = NULL;
+    PRIVATEFRAMEHEADER *pRawHead = NULL;
 
     if (!frame_buffer || !frame_head || !out_avi_file || frame_size <= 0)
     {
@@ -568,32 +518,7 @@ extern int REC_WriteData(int frame_size,                            /* 一帧数
         return -1;
     }
 
-    pRawHead = (H264DATAPACKETHEADER *)frame_head;
-
-    /*
-     * 兼容旧上层调用：如果 frame_buffer 仍从私有帧头开始（前 28 字节与
-     * frame_head 完全一致），这里自动跳过帧头，避免把帧头当成 H.264
-     * 数据写入 MP4（会造成 NAL 污染 + 帧尾缺失）。
-     */
-    if (frame_size >= (int)sizeof(H264DATAPACKETHEADER) &&
-        memcmp(frame_buffer, frame_head, sizeof(H264DATAPACKETHEADER)) == 0)
-    {
-        frame_buffer += sizeof(H264DATAPACKETHEADER);
-        frame_size   -= (int)sizeof(H264DATAPACKETHEADER);
-
-        /* 旧路径的长度按 payload 统计，跳过帧头后以帧头记录的长度为准 */
-        if ((pRawHead->nOverloadLen > 0) &&
-            (pRawHead->nOverloadLen <= (unsigned int)MP4_MAX_FRAME_SIZE))
-        {
-            frame_size = (int)pRawHead->nOverloadLen;
-        }
-
-        if (frame_size <= 0)
-        {
-            return 0;
-        }
-    }
-
+    pRawHead = (PRIVATEFRAMEHEADER *)frame_head;
     cur_abs_us = (int64_t)pRawHead->u32RealTimeSec * 1000000LL
                + (int64_t)pRawHead->u32RealTimeUSec;
     is_key = (I_FRAME == pRawHead->FrameType) ? 1 : 0;
@@ -688,7 +613,7 @@ extern int REC_WriteData(int frame_size,                            /* 一帧数
         /* 暂时使用写死的挂载点，后续 SD 卡模块调整好后改为全局变量 */
         snprintf(full_path, sizeof(full_path), "%s/video/%s",
                  "/tmp/app/disk/mmcblk0p1/", record_dir);
-        CreateFile(full_path);
+        CreateDir(full_path);
 
         /* 文件名：rec_YYYYMMDD_HHMMSS.mp4 */
         snprintf(base_file_name, sizeof(base_file_name),
@@ -710,7 +635,8 @@ extern int REC_WriteData(int frame_size,                            /* 一帧数
         cfg.max_duration_ms  = REC_MP4_FRAGMENT_MS;
         cfg.sync_interval_ms = REC_MP4_FRAGMENT_MS;
 
-        g_mp4_writer = MP4Writer_Create(g_mp4_curr_file_name, &info, &cfg);
+        g_mp4_writer = MP4Writer_Create(g_mp4_curr_file_name, &info, &cfg,
+                                        g_encode_type);
         if (g_mp4_writer == NULL)
         {
             /* Create 失败时句柄为 NULL，无法调用 GetLastError，直接输出文件名 */
@@ -727,11 +653,6 @@ extern int REC_WriteData(int frame_size,                            /* 一帧数
         /* 新的分片从空缓存开始 */
         g_rec_mp4_cache_frames = 0;
         g_rec_mp4_cache_bytes  = 0;
-
-        if (rec_start_time)
-        {
-            *rec_start_time = g_mp4_seg_begin_real_sec;
-        }
 
         REC_INFO("MP4 segment opened: %s\n", g_mp4_curr_file_name);
     }
@@ -753,197 +674,83 @@ extern int REC_WriteData(int frame_size,                            /* 一帧数
     return (forced_split) ? 1 : 0;
 }
 
-static RecordInterface g_RecordInterface = {NULL,NULL,NULL,NULL};
-
-/*!
-* @brief
-*	设置录像取流数据回调
-* @param pInterface
-*	拉流方式接口信息
-* @return
-*	返回0表示成功, 否则表示错误码
-* @note
-*	接口类型: 阻塞式
-*/
-int REC_SetRecordInterface(const LPRecordInterface pInterface)
-{
-	if (NULL == pInterface)
-	{
-		return -1;
-	}
-
-	memcpy(&g_RecordInterface,pInterface,sizeof(RecordInterface));
-	return 0;
-}
-
 static void *REC_GetBufferData(void *lparam)
 {
     PRT_TID();
     pthread_detach(pthread_self());
 
-    H264DATAPACKETHEADER *RawHead = NULL;
-    H264DATAPACKETHEADER RawHeadTmp;
+    PRIVATEFRAMEHEADER *RawHead = NULL;
+    PRIVATEFRAMEHEADER RawHeadTmp;
 
     unsigned int  avi_write_over = 0;
-    unsigned long temp_real_time_sec = 0;
-    unsigned long prev_frame_real_time_sec = 0;
-    int last_encode_type = g_encode_type;
-
-	unsigned int UserHandler = 0;
 	int result = 0;
-	char *pStreamBuff = NULL;
-	unsigned int nStreamLen = 0;
 	unsigned int frame_size = 0;
     int is_need_sleep = 0;
 
-	while(1)
+    CQ_ADAPTER_FRAME_S stFrame;
+
+	while(!CQAdapter_IsInited())
 	{
 		sleep(1);
-	
-		if ((NULL != g_RecordInterface.ifRecordGetData) &&
-			(NULL != g_RecordInterface.ifRecordReleaseData) &&
-			(NULL != g_RecordInterface.ifRecordUserAdd) &&
-			(NULL != g_RecordInterface.ifRecordUserDelete))
-		{
-			break;
-		}
 	}
-
-        g_RecordInterface.ifRecordUserAdd(0, 0xff, &UserHandler);
-
+	
 	REC_INFO("create thread GetBufferDataToWriteAvi\n");
 
     for(;;)
     {
         is_need_sleep = 1;
-        if (g_memrecord_getbufdatatoavi_pause_flag && g_b_first_frame)//判断文件写完后再暂停录像
+        if (g_memrecord_getbufdatatoavi_pause_flag)//判断文件写完后再暂停录像
         {
             REC_DBG ("going to pause\n");
-			//暂停时，删除消费者
-            g_RecordInterface.ifRecordUserDelete(UserHandler);
             /* 通知即将进入暂停状态 */
             sem_post (& g_sem_pauseandresume_feedback);
             /* 进入暂停状态 */
             sem_wait (& g_sem_pauseandresume);
-			//解除暂停后，重新添加消费者
-            g_RecordInterface.ifRecordUserAdd(0,0xff,&UserHandler);
         }
-
+		
         if (0 == g_mem_record_has_inited)
         {
             g_exit_flag = 1;
 			g_need_update_file = 1;
-            g_b_first_frame = 1;
 		    REC_INFO("record exit GetBufferDataToWriteAvi\n");
             /* 退出信号：把缓存残留写完并 finalize 当前 MP4，避免末尾丢帧 */
-            (void)REC_CloseCurrentSegment();
+            REC_CloseCurrentSegment();
             break;
-        }    
-        
+        }
+		
         if (g_need_record)
         {
 			//获取流数据
-			result = g_RecordInterface.ifRecordGetData(UserHandler, &pStreamBuff,&nStreamLen);
-			if (-1 == result)
+			result =  CQAdapter_GetData(g_RecordUser, &stFrame);
+			if (CQ_ADAPTER_OK != result)
 			{
-				//获取数据错误
+				REC_DBG("CQdapter GetData ERR ret [%d] !\n",result);
 				continue;
 			}
-			else if (-3 == result)
-			{
-				/* 非录像所需码流帧, 缓冲区释放 */
-				continue;
-			}
-
-			if (-2 != result && nStreamLen < sizeof(H264DATAPACKETHEADER))
-			{
-				//循环队列有数据，且数据长度太短
-				g_RecordInterface.ifRecordReleaseData(UserHandler, pStreamBuff,nStreamLen);
-				continue;
-			}
-        
-            if (-2 != result)  // 缓冲区是否有数据
+            else // 缓冲区成功获取到帧数据
             {
                 is_need_sleep = 0;
                 pthread_mutex_lock(&memrecord_write_lock);
-                frame_size = nStreamLen - sizeof(H264DATAPACKETHEADER);
+                frame_size = stFrame.s32DataSize - sizeof(PRIVATEFRAMEHEADER);
                 RawHead = &RawHeadTmp;
-                memcpy(RawHead,pStreamBuff,sizeof(H264DATAPACKETHEADER));
-
-                g_frame_data = pStreamBuff; //包含帧头数据一并写入。
+                memcpy(RawHead,stFrame.pData,sizeof(PRIVATEFRAMEHEADER));
                 if (frame_size == RawHead->nOverloadLen && 0xB7010000 == RawHead->DataPacketStartCode)
                 {
-                    /* 针对于非首帧数据，需要判断NTP是否出现了对时 */
-                    if (!g_b_first_frame)
-                    {
-                        /* 发生时间跳变，判断是否需要切换文件 */
-                        if (labs(RawHead->u32RealTimeSec - prev_frame_real_time_sec) >= 10)
-                        {
-                            /* 切换文件的条件(1为必要条件，2和3任选其一即可)：
-                             * 1. 前一帧数据的时间和当前的帧数据时间差值超过10秒；
-                             * 2. 当前帧的时间早于当前录像文件的起始时间；
-                             * 3. 当前帧的时间晚于录像的起始时间+10分钟；
-                             */
-                            if (RawHead->u32RealTimeSec < g_rec_start_time 
-                             || g_rec_start_time + 600  < RawHead->u32RealTimeSec)
-                            {
-#ifdef MEM_DBG_INF
-                                REC_INFO("Need auto update file! time [%lu(s) to %lu(s)]\n", 
-                                          RawHead->u32RealTimeSec, prev_frame_real_time_sec);
-#endif
-                                g_need_update_file = 1;
-                                /* 结束时间已经变成了NTP对时之后的时间，需要暂存起来，使用前一帧的时间来替换该值 */
-                                temp_real_time_sec = RawHead->u32RealTimeSec;
-                                RawHead->u32RealTimeSec = prev_frame_real_time_sec;
-                            }
-                        }
-#if 1
-                        if (g_b_first_set_codec)
-                        {
-                            g_b_first_set_codec = 0;
-                            last_encode_type = g_encode_type;
-                        }
-
-                        /* 如果编码类型发生改变，则需要切换文件 */
-                        if (last_encode_type != g_encode_type)
-                        {
-#ifdef MEM_DBG_INF
-                            REC_INFO("Need auto update file! last [%s] now [%s]\n", 
-                                      last_encode_type?"H265":"H264", g_encode_type?"H265":"H264");
-#endif
-                            g_need_update_file = 1;
-                            last_encode_type = g_encode_type;
-                        }
-#endif
-                    }
-
                     REC_WriteData(RawHead->nOverloadLen,
-                                      (unsigned char *)g_frame_data + sizeof(H264DATAPACKETHEADER),
+                                      (unsigned char *)stFrame.pData + sizeof(PRIVATEFRAMEHEADER),//跳过帧头数据，只写入裸流
                                       (unsigned char *)RawHead,
                                       &g_need_update_file,
                                       &avi_write_over,
-                                      g_out_avi_file,
-                                      &g_rec_start_time);
-                    prev_frame_real_time_sec = RawHead->u32RealTimeSec;
-					//printf("prev  frametype:%d  prevtime: %d\n",RawHead->FrameType,prev_frame_real_time_sec);
-                    if (temp_real_time_sec)
-                    {
-                        prev_frame_real_time_sec = temp_real_time_sec;
-                        temp_real_time_sec = 0;
-                    }
-                    g_b_first_frame = 0;
-
+                                      g_out_avi_file);
                     /* 如果文件写完毕则需要触发回调函数 */
                     if (avi_write_over)
                     {
                         avi_write_over = 0;
                         g_need_record  = 0;
                         g_need_update_file = 0;
-                        g_b_first_frame = 1;
-                        sem_post(&g_semTrigRecordOverCallBackThread);
                         pthread_mutex_unlock(&memrecord_write_lock);
                         //释放结点
-                        g_RecordInterface.ifRecordReleaseData(UserHandler, pStreamBuff,nStreamLen);
+                        CQAdapter_ReleaseData(g_RecordUser);
                         continue;
                     }
                 }
@@ -955,55 +762,14 @@ static void *REC_GetBufferData(void *lparam)
                 pthread_mutex_unlock(&memrecord_write_lock);
 
                 //释放结点
-                g_RecordInterface.ifRecordReleaseData(UserHandler, pStreamBuff,nStreamLen);
+                CQAdapter_ReleaseData(g_RecordUser);
             }
         }
-        else
-        {
-			//录像未使能or不是连续录像
-        	if ((0 != g_usr_record_type) || (0 == g_usr_record_enable))
-			{
-				//获取流数据
-		        result = g_RecordInterface.ifRecordGetData(UserHandler, &pStreamBuff,&nStreamLen);
-		        if (-1 == result)
-		        {
-		        	//获取数据错误
-					continue;
-		        }
-                else if (-3 == result)
-				{
-					/* 非录像所需码流帧, 缓冲区释放 */
-					continue;
-				}                
-
-		        if (-2 != result && nStreamLen < sizeof(H264DATAPACKETHEADER))
-		        {
-		        	//循环队列有数据，且数据长度太短
-					g_RecordInterface.ifRecordReleaseData(UserHandler, pStreamBuff,nStreamLen);
-					continue;
-		        }
-				//未进行录像时，要保持读序列号增加。
-				if (-2 != result)
-				{
-					RawHead = (H264DATAPACKETHEADER *)pStreamBuff;
-					//释放结点
-					g_RecordInterface.ifRecordReleaseData(UserHandler, pStreamBuff,nStreamLen);
-				}
-				else
-				{
-					//缓冲区为空，休眠100ms
-					usleep(100000);
-					continue;
-				}
-			}
-        }
-
 		if (is_need_sleep)
         {
             usleep(10*1000); /* 防止 CPU 过高 */
         }
     }
-    g_RecordInterface.ifRecordUserDelete(UserHandler);
 
     return NULL;
 }
@@ -1021,7 +787,6 @@ int REC_Init(void)
         return -1;
     }
 
-    sem_init(&g_semTrigRecordOverCallBackThread, 0, 0);
     sem_init(&g_sem_pauseandresume, 0, 0);
     sem_init(&g_sem_pauseandresume_feedback, 0, 0);
 
@@ -1051,7 +816,6 @@ void REC_Exit(void)
     sleep(1);
 
     g_mem_record_has_inited = 0;
-	sem_post(&g_semTrigRecordOverCallBackThread);
     sleep(1);
 
     int count = 100;
@@ -1067,12 +831,10 @@ void REC_Exit(void)
 
     if (g_exit_flag)
     {       
-        sem_destroy(&g_semTrigRecordOverCallBackThread);
 		sem_destroy(&g_sem_pauseandresume);
         sem_destroy(&g_sem_pauseandresume_feedback);
         g_exit_flag = 0;
     } 
-    SAFE_FREE (g_frame_data);
 
     /* 模块退出：释放录像写入缓存并置 NULL，避免内存泄漏 */
     REC_FreeMp4Cache ();
@@ -1093,11 +855,6 @@ static int REC_WaitThreadPause ()
 static int REC_FreeMemUse ()
 {
     REC_DBG ("\n");
-
-    if(g_frame_data)
-    {
-        SAFE_FREE (g_frame_data);
-    }
 
     /* 释放录像写入缓存（数据 buffer + 元数据数组），内部置 NULL，可重复调用 */
     REC_FreeMp4Cache ();
@@ -1123,6 +880,50 @@ static int REC_ReallocMem ()
     return REC_AllocMp4Cache ();
 }
 
+/* 开始录像 */
+int REC_Start(int record_type, int bH265)
+{
+    if (0 == g_mem_record_has_inited)
+    {
+        return -1;
+    }
+
+    if (0 == g_need_record)
+    {
+    	/*开始录像时，创建取流缓冲区消费者*/
+		int  s32Ret =  CQAdapter_AddUserEx(CQ_ADAPTER_ALL_CHANNEL, CQ_ADAPTER_STREAM_ALL, CQ_ADAPTER_START_NEWEST, 0, &g_RecordUser);
+		if (s32Ret != CQ_ADAPTER_OK)
+		{
+			OPEN_LOG_E("[RTSP] CQAdapter_AddUserEx video failed(%d)\n", s32Ret);
+			return -1;
+		}
+        g_encode_type = bH265;
+        g_need_record = 1;
+        REC_INFO("Start to record [%d] [%s]...\n", record_type, bH265?"H265":"H264");
+    }
+	return 0;
+}
+
+int REC_Stop()
+{
+	if (0 == g_mem_record_has_inited)
+    {
+        return -1;
+    }
+	if(1 == g_need_record)
+	{
+		g_need_record = 0;
+		/*停止录像时，删除取流缓冲区消费者*/
+		CQAdapter_DeleteUser(g_RecordUser);
+		/* 结束信号：即使缓存未达到切片阈值，也要把剩余数据全部写入 SD 卡 */
+		pthread_mutex_lock(&memrecord_write_lock);
+		REC_CloseCurrentSegment();
+		pthread_mutex_unlock(&memrecord_write_lock);
+	}
+	return 0;
+}
+
+/*退出录像模块或者休眠时调用Destory*/
 int REC_Destory ()
 {
     REC_DBG ("\n");
@@ -1132,6 +933,9 @@ int REC_Destory ()
         REC_ERR ("pause while paused\n");
         return -1;
     }
+	
+	/*退出录像模块或休眠前需要先调用一下stop接口清空可能正在使用的录像缓存*/
+	REC_Stop();
 
     /* 封锁接口调用 */
     g_memrecord_pause_flag = 1;
@@ -1163,40 +967,5 @@ int REC_Create ()
     g_memrecord_pause_flag = 0;
 
     return 0;
-}
-
-/* 开始录像 */
-int REC_Start(int record_type, int bH265)
-{
-    if (0 == g_mem_record_has_inited)
-    {
-        return -1;
-    }
-
-    if (0 == g_need_record)
-    {
-        g_encode_type = bH265;
-        g_need_record = 1;
-        REC_INFO("Start to record [%d] [%s]...\n", record_type, bH265?"H265":"H264");
-    }
-	return 0;
-}
-
-int REC_Stop()
-{
-	if (0 == g_mem_record_has_inited)
-    {
-        return -1;
-    }
-	if(1 == g_need_record)
-	{
-		g_need_record = 0;
-
-		/* 结束信号：即使缓存未达到切片阈值，也要把剩余数据全部写入 SD 卡 */
-		pthread_mutex_lock(&memrecord_write_lock);
-		(void)REC_CloseCurrentSegment();
-		pthread_mutex_unlock(&memrecord_write_lock);
-	}
-	return 0;
 }
 

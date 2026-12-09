@@ -19,6 +19,7 @@
 
 #include "mp4_common.h"
 #include "mp4_h264.h"
+#include "mp4_h265.h"
 #include "mp4_writer.h"
 
 #define MP4_PUT8(b, v)  do { if (MP4Buf_Put8((b), (v)))  return -1; } while (0)
@@ -58,7 +59,9 @@ struct MP4Writer
     uint64_t         creation_time_1904;
     int              track_id;
 
+    MP4VideoCodec    codec;        /* 本文件固定使用的视频编码类型 */
     MP4H264Extra     extra;
+    MP4H265Extra     h265_extra;
 
     /* 当前分片缓存：小批量帧缓存，避免每帧一次 write/fsync */
     MP4Buf           payload;      /* 已转换为 AVCC 的 sample 数据 */
@@ -228,7 +231,7 @@ static void put_zeros(MP4Buf *b, int n)
 /* moov 组装                                                                 */
 /* ------------------------------------------------------------------------- */
 
-static int write_ftyp(MP4Buf *b)
+static int write_ftyp(MP4Buf *b, MP4VideoCodec codec)
 {
     size_t box = MP4Buf_BeginBox(b, "ftyp");
 
@@ -236,7 +239,14 @@ static int write_ftyp(MP4Buf *b)
     MP4_PUT32(b, 0x00000200u);
     MP4_PUT32(b, MP4_FOURCC('i', 's', 'o', 'm'));
     MP4_PUT32(b, MP4_FOURCC('i', 's', 'o', '6'));
-    MP4_PUT32(b, MP4_FOURCC('a', 'v', 'c', '1'));
+    if (codec == MP4_VIDEO_CODEC_H265)
+    {
+        MP4_PUT32(b, MP4_FOURCC('h', 'v', 'c', '1'));
+    }
+    else
+    {
+        MP4_PUT32(b, MP4_FOURCC('a', 'v', 'c', '1'));
+    }
     MP4_PUT32(b, MP4_FOURCC('m', 'p', '4', '1'));
 
     MP4_END(b, box);
@@ -358,15 +368,90 @@ static int write_avcc(MP4Buf *b, const MP4H264Extra *extra)
     return 0;
 }
 
-static int write_stsd(MP4Buf *b, const MP4H264Extra *extra, int width, int height)
+static int write_hvcc(MP4Buf *b, const MP4H265Extra *extra)
+{
+    MP4H265SpsInfo info;
+    size_t box = 0;
+    int arrays = 0;
+    int i = 0;
+
+    if (extra->sps_count <= 0 || extra->pps_count <= 0)
+    {
+        return -1;
+    }
+
+    memset(&info, 0, sizeof(info));
+    if (MP4_H265GetSpsInfo(extra->sps[0], extra->sps_len[0], &info))
+    {
+        return -1;
+    }
+
+    box = MP4Buf_BeginBox(b, "hvcC");
+
+    MP4_PUT8(b, 1); /* configurationVersion */
+    MP4_PUT8(b, (uint8_t)(((info.profile_space & 0x03) << 6) |
+                          ((info.tier_flag & 0x01) << 5) |
+                          (info.profile_idc & 0x1F)));
+    MP4_PUT32(b, info.profile_compatibility);
+    for (i = 0; i < 6; i++)
+    {
+        MP4_PUT8(b, info.constraint[i]);
+    }
+    MP4_PUT8(b, (uint8_t)(info.level_idc & 0xFF));
+
+    MP4_PUT16(b, 0xF000); /* reserved(4) + min_spatial_segmentation_idc=0 */
+    MP4_PUT8(b, 0xFC);    /* reserved(6) + parallelismType=0 */
+    MP4_PUT8(b, (uint8_t)(0xFC | (info.chroma_format_idc & 0x03)));
+    MP4_PUT8(b, (uint8_t)(0xF8 | (info.bit_depth_luma_minus8 & 0x07)));
+    MP4_PUT8(b, (uint8_t)(0xF8 | (info.bit_depth_chroma_minus8 & 0x07)));
+    MP4_PUT16(b, 0);      /* avgFrameRate */
+    MP4_PUT8(b, 0x0F);    /* constantFrameRate=0, numTemporalLayers=1,
+                             temporalIdNested=1, lengthSizeMinusOne=3 */
+
+    arrays = (extra->vps_count > 0) ? 3 : 2;
+    MP4_PUT8(b, (uint8_t)arrays);
+
+    if (extra->vps_count > 0)
+    {
+        MP4_PUT8(b, (uint8_t)(0x80 | 32)); /* VPS */
+        MP4_PUT16(b, (uint16_t)extra->vps_count);
+        for (i = 0; i < extra->vps_count; i++)
+        {
+            MP4_PUT16(b, (uint16_t)extra->vps_len[i]);
+            (void)MP4Buf_Append(b, extra->vps[i], (size_t)extra->vps_len[i]);
+        }
+    }
+
+    MP4_PUT8(b, (uint8_t)(0x80 | 33)); /* SPS */
+    MP4_PUT16(b, (uint16_t)extra->sps_count);
+    for (i = 0; i < extra->sps_count; i++)
+    {
+        MP4_PUT16(b, (uint16_t)extra->sps_len[i]);
+        (void)MP4Buf_Append(b, extra->sps[i], (size_t)extra->sps_len[i]);
+    }
+
+    MP4_PUT8(b, (uint8_t)(0x80 | 34)); /* PPS */
+    MP4_PUT16(b, (uint16_t)extra->pps_count);
+    for (i = 0; i < extra->pps_count; i++)
+    {
+        MP4_PUT16(b, (uint16_t)extra->pps_len[i]);
+        (void)MP4Buf_Append(b, extra->pps[i], (size_t)extra->pps_len[i]);
+    }
+
+    MP4_END(b, box);
+    return 0;
+}
+
+static int write_stsd(MP4Buf *b, const MP4Writer *w, int width, int height)
 {
     size_t stsd = MP4Buf_BeginBox(b, "stsd");
-    size_t avc1 = 0;
+    size_t entry = 0;
+    const char *type = (w->codec == MP4_VIDEO_CODEC_H265) ? "hvc1" : "avc1";
 
     MP4_PUT32(b, 0);
     MP4_PUT32(b, 1); /* entry_count */
 
-    avc1 = MP4Buf_BeginBox(b, "avc1");
+    entry = MP4Buf_BeginBox(b, type);
 
     put_zeros(b, 6); /* reserved */
     MP4_PUT16(b, 1); /* data_reference_index */
@@ -385,23 +470,30 @@ static int write_stsd(MP4Buf *b, const MP4H264Extra *extra, int width, int heigh
     MP4_PUT16(b, 0x0018); /* depth */
     MP4_PUT16(b, 0xFFFF); /* pre_defined */
 
-    if (write_avcc(b, extra))
+    if (w->codec == MP4_VIDEO_CODEC_H265)
+    {
+        if (write_hvcc(b, &w->h265_extra))
+        {
+            return -1;
+        }
+    }
+    else if (write_avcc(b, &w->extra))
     {
         return -1;
     }
 
-    MP4_END(b, avc1);
+    MP4_END(b, entry);
     MP4_END(b, stsd);
 
     return 0;
 }
 
-static int write_stbl(MP4Buf *b, const MP4H264Extra *extra, int width, int height)
+static int write_stbl(MP4Buf *b, const MP4Writer *w, int width, int height)
 {
     size_t stbl = MP4Buf_BeginBox(b, "stbl");
     size_t box = 0;
 
-    if (write_stsd(b, extra, width, height))
+    if (write_stsd(b, w, width, height))
     {
         return -1;
     }
@@ -432,7 +524,7 @@ static int write_stbl(MP4Buf *b, const MP4H264Extra *extra, int width, int heigh
     return 0;
 }
 
-static int write_minf(MP4Buf *b, const MP4H264Extra *extra, int width, int height)
+static int write_minf(MP4Buf *b, const MP4Writer *w, int width, int height)
 {
     size_t minf = MP4Buf_BeginBox(b, "minf");
     size_t box = 0;
@@ -459,7 +551,7 @@ static int write_minf(MP4Buf *b, const MP4H264Extra *extra, int width, int heigh
     }
     MP4_END(b, box);
 
-    if (write_stbl(b, extra, width, height))
+    if (write_stbl(b, w, width, height))
     {
         return -1;
     }
@@ -468,14 +560,14 @@ static int write_minf(MP4Buf *b, const MP4H264Extra *extra, int width, int heigh
     return 0;
 }
 
-static int write_mdia(MP4Buf *b, uint32_t ct, const MP4H264Extra *extra,
+static int write_mdia(MP4Buf *b, uint32_t ct, const MP4Writer *w,
                       int width, int height)
 {
     size_t mdia = MP4Buf_BeginBox(b, "mdia");
 
     if (write_mdhd(b, ct, MP4_TIMESCALE) ||
         write_hdlr(b, MP4_FOURCC('v', 'i', 'd', 'e'), "VideoHandler") ||
-        write_minf(b, extra, width, height))
+        write_minf(b, w, width, height))
     {
         return -1;
     }
@@ -485,12 +577,12 @@ static int write_mdia(MP4Buf *b, uint32_t ct, const MP4H264Extra *extra,
 }
 
 static int write_trak(MP4Buf *b, uint32_t ct, int track_id,
-                      const MP4H264Extra *extra, int width, int height)
+                      const MP4Writer *w, int width, int height)
 {
     size_t trak = MP4Buf_BeginBox(b, "trak");
 
     if (write_tkhd(b, ct, track_id, width, height, 0) ||
-        write_mdia(b, ct, extra, width, height))
+        write_mdia(b, ct, w, width, height))
     {
         return -1;
     }
@@ -704,12 +796,25 @@ static int writer_write_header(MP4Writer *w)
 
     if (width <= 0 || height <= 0)
     {
-        if (w->extra.sps_count <= 0 ||
-            MP4_H264GetSpsSize(w->extra.sps[0], w->extra.sps_len[0],
-                               &width, &height))
+        if (w->codec == MP4_VIDEO_CODEC_H265)
         {
-            writer_set_error(w, "cannot get width/height from SPS");
-            return -1;
+            if (w->h265_extra.sps_count <= 0 ||
+                MP4_H265GetSpsSize(w->h265_extra.sps[0], w->h265_extra.sps_len[0],
+                                   &width, &height))
+            {
+                writer_set_error(w, "cannot get width/height from h265 SPS");
+                return -1;
+            }
+        }
+        else
+        {
+            if (w->extra.sps_count <= 0 ||
+                MP4_H264GetSpsSize(w->extra.sps[0], w->extra.sps_len[0],
+                                   &width, &height))
+            {
+                writer_set_error(w, "cannot get width/height from SPS");
+                return -1;
+            }
         }
     }
 
@@ -725,14 +830,14 @@ static int writer_write_header(MP4Writer *w)
         return -1;
     }
 
-    if (write_ftyp(&b))
+    if (write_ftyp(&b, w->codec))
     {
         goto out;
     }
 
     moov = MP4Buf_BeginBox(&b, "moov");
     if (write_mvhd(&b, ct) ||
-        write_trak(&b, ct, w->track_id, &w->extra, width, height) ||
+        write_trak(&b, ct, w->track_id, w, width, height) ||
         write_trak_audio(&b, ct, w) ||
         write_mvex(&b, w->track_id, w->audio_track_id))
     {
@@ -1154,11 +1259,16 @@ out:
 /* ------------------------------------------------------------------------- */
 
 MP4Writer *MP4Writer_Create(const char *path, const MP4WriterInfo *info,
-                            const MP4WriterConfig *cfg)
+                            const MP4WriterConfig *cfg, MP4VideoCodec codec)
 {
     MP4Writer *w = NULL;
 
     if (!path || !path[0])
+    {
+        return NULL;
+    }
+
+    if (codec != MP4_VIDEO_CODEC_H264 && codec != MP4_VIDEO_CODEC_H265)
     {
         return NULL;
     }
@@ -1168,6 +1278,8 @@ MP4Writer *MP4Writer_Create(const char *path, const MP4WriterInfo *info,
     {
         return NULL;
     }
+
+    w->codec = codec;
 
     w->fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
     if (w->fd < 0)
@@ -1235,6 +1347,7 @@ MP4Writer *MP4Writer_Create(const char *path, const MP4WriterInfo *info,
     w->sequence = 0;
     w->last_dts_ticks = -1;
     w->extra.length_size = 4;
+    w->h265_extra.length_size = 4;
     w->creation_time_1904 = (uint64_t)(w->info.start_time ? w->info.start_time
                                                           : (unsigned int)time(NULL)) +
                             (uint64_t)MP4_EPOCH_1904_OFFSET;
@@ -1491,13 +1604,21 @@ int MP4Writer_WriteFrame(MP4Writer *w, const uint8_t *data, int size,
         return -1;
     }
 
-    /* keyframe < 0：音频帧专用写入路径，不做 H.264 解析与重编码 */
+    /* keyframe < 0：音频帧专用写入路径，不做视频解析与重编码 */
     if (keyframe < 0)
     {
         return writer_write_audio_sample(w, data, size, dts_us);
     }
 
-    if (MP4_H264Scan(data, size, &w->extra, &scan_key))
+    if (w->codec == MP4_VIDEO_CODEC_H265)
+    {
+        if (MP4_H265Scan(data, size, &w->h265_extra, &scan_key))
+        {
+            writer_set_error(w, "invalid h265 frame");
+            return -1;
+        }
+    }
+    else if (MP4_H264Scan(data, size, &w->extra, &scan_key))
     {
         writer_set_error(w, "invalid h264 frame");
         return -1;
@@ -1513,7 +1634,15 @@ int MP4Writer_WriteFrame(MP4Writer *w, const uint8_t *data, int size,
             return 0;
         }
 
-        if (w->extra.sps_count <= 0 || w->extra.pps_count <= 0)
+        if (w->codec == MP4_VIDEO_CODEC_H265)
+        {
+            if (w->h265_extra.sps_count <= 0 || w->h265_extra.pps_count <= 0)
+            {
+                writer_set_error(w, "missing h265 SPS/PPS before first keyframe");
+                return -1;
+            }
+        }
+        else if (w->extra.sps_count <= 0 || w->extra.pps_count <= 0)
         {
             writer_set_error(w, "missing SPS/PPS before first keyframe");
             return -1;
@@ -1573,7 +1702,15 @@ int MP4Writer_WriteFrame(MP4Writer *w, const uint8_t *data, int size,
         dts_ticks = w->last_dts_ticks + nominal;
     }
 
-    if (MP4_H264AvccSize(data, size, &avcc_size, &nal_count))
+    if (w->codec == MP4_VIDEO_CODEC_H265)
+    {
+        if (MP4_H265AvccSize(data, size, &avcc_size, &nal_count))
+        {
+            writer_set_error(w, "convert frame to h265 avcc failed");
+            return -1;
+        }
+    }
+    else if (MP4_H264AvccSize(data, size, &avcc_size, &nal_count))
     {
         writer_set_error(w, "convert frame to avcc failed");
         return -1;
@@ -1647,10 +1784,21 @@ int MP4Writer_WriteFrame(MP4Writer *w, const uint8_t *data, int size,
         return -1;
     }
 
-    if (MP4_H264AnnexBToAvcc(data, size,
-                             w->payload.data + w->payload.size,
-                             (int)(w->payload.cap - w->payload.size),
-                             &written))
+    if (w->codec == MP4_VIDEO_CODEC_H265)
+    {
+        if (MP4_H265AnnexBToAvcc(data, size,
+                                 w->payload.data + w->payload.size,
+                                 (int)(w->payload.cap - w->payload.size),
+                                 &written))
+        {
+            writer_set_error(w, "annexb->avcc failed");
+            return -1;
+        }
+    }
+    else if (MP4_H264AnnexBToAvcc(data, size,
+                                  w->payload.data + w->payload.size,
+                                  (int)(w->payload.cap - w->payload.size),
+                                  &written))
     {
         writer_set_error(w, "annexb->avcc failed");
         return -1;

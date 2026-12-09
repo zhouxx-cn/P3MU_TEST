@@ -9,7 +9,7 @@
 include ../common.mak
 
 # 头文件补充
-INCPATH += -I../RShell
+INCPATH += -I../RShell -I../SD -I../REC -I../mp4/ -I../Player
 
 # UI 接入
 INCPATH += -I../UI/ui_main -I../UI/ui_video -I../UI/ui_common -I../OpenSource/lvgl

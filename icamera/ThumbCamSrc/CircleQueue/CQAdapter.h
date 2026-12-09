@@ -44,6 +44,7 @@ extern "C"
 #endif
 
 /* 码流索引：模块内只有一个音视频混排队列，用索引区分音视频 */
+#define CQ_ADAPTER_STREAM_ALL (0xff)/* 无过滤 */
 #define CQ_ADAPTER_STREAM_MAIN (0)  /* 主码流（视频） */
 #define CQ_ADAPTER_STREAM_AUDIO (1) /* 音频 */
 

@@ -207,6 +207,23 @@ static inline int CreateFile(const char *path)
 }
 #endif
 
+#ifndef CreateDir
+static inline int CreateDir(const char *path)
+{
+    if (NULL == path)
+    {
+        return -1;
+    }
+   
+    if (0 == mkdir(path, 0755))
+    {
+        return 0;
+    }
+
+    return (EEXIST == errno) ? 0 : -1;;
+}
+#endif
+
 /** 安全字符串拷贝，防止缓冲区溢出，总是保证末尾'\0' */
 #ifndef STR_SAFE_COPY
 static inline void STR_SAFE_COPY(char *dst, const char *src, size_t dst_size)
