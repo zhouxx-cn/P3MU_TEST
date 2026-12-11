@@ -58,7 +58,7 @@ typedef enum
     /* ---- 用户意图（hsm_event.c 从 eventhub USH 域翻译；与 UI-HSM-事件全量清单对齐） ---- */
     MSG_MODE_SELECT = HSM_DEF_SIG + 1, /* 切换工作模式（param = thumcam_work_mode_e 值） */
     MSG_PAGE_BACK,                     /* 页面返回（param = 恢复的拍摄模式 thumcam_work_mode_e 值） */
-    MSG_REC_START,                     /* 开始录像（param = thumcam_rec_submode_e 值，统一入口） */
+    MSG_REC_START,                     /* 开始录像（子模式由工作模式决定，param 保留兼容、忽略） */
     MSG_REC_STOP,                      /* 停止录像 */
     MSG_PHOTO_SNAP,                    /* 拍照单拍 */
     MSG_PHOTO_DELAY,                   /* 倒计时拍照（param = 秒，0 表示用已配置值） */
@@ -77,8 +77,9 @@ typedef enum
     MSG_KEY_POWER_LONG,  /* 电源键长按：关机 */
 
     /* ---- 系统定时器（HFSM 内部定时器产生，见 ThumCam_HSM_SetTimeouts） ---- */
-    MSG_SAVER_TIMEOUT,    /* 屏保超时：任意业务状态可进屏保（只关背光） */
-    MSG_SLEEP_TIMEOUT,    /* 休眠超时：仅预览态生效；录像家族屏蔽 */
+    MSG_SAVER_TIMEOUT,    /* 屏保超时：置 screen_off 信号熄屏（WORKING 统一处理，业务不中断） */
+    MSG_SLEEP_TIMEOUT,    /* 休眠超时：非工作状态进休眠（停组待机/拍照模式页/设置页
+                             → SYS_SLEEP）；工作状态拒绝（上浮 WORKING 丢弃） */
     MSG_AUTO_POWEROFF,    /* 自动关机超时 */
     MSG_DELAY_PHOTO_TICK, /* 倒计时拍照 tick（仅 PHOTO_DELAY 态收到） */
 
@@ -102,12 +103,13 @@ typedef enum
     THUMCAM_MODE_RECORD = 0, /* 录像模式（默认） */
     THUMCAM_MODE_PHOTO,      /* 拍照模式 */
     THUMCAM_MODE_TIMELAPSE,  /* 延时摄影模式 */
+    THUMCAM_MODE_SLOW,       /* 慢动作模式 */
     THUMCAM_MODE_PLAYBACK,   /* 回放模式 */
     THUMCAM_MODE_SETTING,    /* 设置模式 */
     THUMCAM_MODE_MAX,
 } thumcam_work_mode_e;
 
-/* 录像子模式（MSG_REC_START 的 param；与 EVENTHUB_REC_MODE_* 对齐） */
+/* 录像子模式（录像叶子 ENTER 代发 MEDIA_REC_START 的 arg1；与 EVENTHUB_REC_MODE_* 对齐） */
 typedef enum
 {
     THUMCAM_REC_SUB_NORMAL = 0, /* 普通录像 */
@@ -134,10 +136,7 @@ extern hsm_t product_test_state; /* 产测模式（当前仅状态壳） */
 extern hsm_t working_state;      /* 整机工作超级父状态 */
 
 /* SYS_WORKING 子状态 */
-extern hsm_t idle_preview_state;      /* 待机预览（常态） */
-extern hsm_t screen_dark_group_state; /* 暗态组（屏保/休眠共同父态，背光单点管理） */
-extern hsm_t screen_saver_state;      /* 屏保（业务不停） */
-extern hsm_t sys_sleep_state;         /* 休眠（关 ISP/VENC/音频） */
+extern hsm_t sys_sleep_state;         /* 休眠（关 ISP/VENC/音频；屏保是信号不是状态，见 hsm_internal.h） */
 extern hsm_t rec_group_state;         /* 录像父状态 */
 extern hsm_t photo_group_state;       /* 拍照父状态 */
 extern hsm_t playback_state;          /* 文件回放 */
@@ -200,7 +199,7 @@ void ThumCam_HSM_NotifyActivity(void);
 /**
  * @brief  配置系统定时器超时时间（毫秒），0 表示禁用对应定时器
  * @param  saver_ms   屏保超时（默认 30s）
- * @param  sleep_ms   休眠超时（默认 60s，仅预览态生效）
+ * @param  sleep_ms   休眠超时（默认 60s，非工作状态超时进休眠）
  * @param  autooff_ms 自动关机超时（默认 0 禁用）
  */
 void ThumCam_HSM_SetTimeouts(int saver_ms, int sleep_ms, int autooff_ms);
@@ -245,12 +244,20 @@ const char *ThumCam_HSM_GetStateName(void);
  */
 bool ThumCam_HSM_IsInState(const hsm_t *state);
 
+/**
+ * @brief  判断当前是否处于屏保息屏中（线程安全，读原子标志）
+ * @note   屏保是"信号"不是状态：息屏期间业务状态不退出、录像不中断，
+ *         唤醒（任意用户活动）只点亮屏幕。UI 判断"屏幕是否点亮"用本接口，
+ *         判断"当前业务状态"用 ThumCam_HSM_GetStateName() / IsInState()
+ */
+bool ThumCam_HSM_IsScreenOff(void);
+
 /** @brief 诊断信息打印回调（格式串 + va_list，由调用方格式化输出；
  *         RShell 的 hsminfo 命令用 OPEN 通道转发到控制台） */
 typedef void (*thumcam_info_print_cb)(const char *fmt, va_list ap);
 
 /**
- * @brief  输出状态机诊断信息：运行状态/当前状态与叠加态/工作模式/
+ * @brief  输出状态机诊断信息：运行状态/当前状态与屏保信号/工作模式/
  *         系统定时器/配置表/消息队列水位（RShell `hsminfo` 命令入口）
  * @param  print 打印回调；传 NULL 时经模块日志（LOG_MODULE_HSM）输出
  * @note   线程安全：全部经锁保护字段与状态快照读取，可在任意线程调用

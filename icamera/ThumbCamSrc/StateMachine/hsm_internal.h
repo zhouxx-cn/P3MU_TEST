@@ -60,8 +60,8 @@ typedef struct
     pthread_mutex_t state_lock;
     void (*user_cb)(const char *from, const char *to);
     const hsm_t *last_state; /* 派发线程每次 dispatch 后原子发布叶子状态快照 */
-    const hsm_t *last_saved; /* 叠加态期间被保留的业务状态快照，
-                                     * 非叠加期恒为 NULL；供 IsInState 叠加感知 */
+    bool screen_off;         /* 屏保信号（非状态）：true=息屏中，业务状态不退出、
+                                     * 录像不中断；派发线程写、任意线程原子读 */
 } thumcam_hfsm_t;
 
 /* 框架全局实例（定义在 thumcam_hsm.c，状态文件经此访问倒计时秒数/模式/配置） */
@@ -74,7 +74,16 @@ void hsm_set_work_mode(thumcam_work_mode_e mode);
 /* 发布 OP_REJECTED 回执并吞掉事件（各状态文件共用，定义在 thumcam_hsm.c） */
 HSM_RET_T hsm_reject(int32_t ush_event_id, const char *why);
 
-/* 辅助宏（供各状态文件共用）：硬件/媒体占位日志，统一前缀便于全局检索 TODO(业务层) */
-#define HWSLOT(fmt, ...) HSM_WARN(fmt, ##__VA_ARGS__)
+/* MSG_PAGE_BACK 公共落点（定义在 hsm_internal.c）：param 为合法拍摄模式时
+ * 同步工作模式，返回应回到的拍摄域组（拍照→PHOTO_GROUP，其余→REC_GROUP）；
+ * 供 rec_group/photo_group/playback/setting 的 PAGE_BACK 分支共用。
+ * 返回非 const：HSM_TRAN 宏内直接赋值给 current（hsm_t *） */
+hsm_t *hsm_page_back_target(intptr_t param);
+
+/* 屏保信号与背光单点（定义在 hsm_internal.c）：
+ * 屏保不是状态而是信号——screen_off 标志 + 背光单点，业务状态不跳转。
+ * 背光统一由 hsm_update_backlight() 判定：screen_off 或处于 SYS_SLEEP/POWER_OFF 时灭。 */
+void hsm_set_screen_off(bool off); /* 设置屏保信号并刷新背光（派发线程上下文调用） */
+void hsm_update_backlight(void);   /* 按 screen_off + 当前状态重算背光（状态 ENTRY/EXIT 调用） */
 
 #endif /* __THUMCAM_HSM_INTERNAL_H__ */

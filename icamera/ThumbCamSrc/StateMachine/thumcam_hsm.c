@@ -4,8 +4,9 @@
  *
  * 线程/变量安全说明：
  *   1. 消息队列：pthread_mutex + pthread_cond 保护，多生产者单消费者，线程安全；
- *   2. hsm 引擎（current/last/saved）：仅在派发线程内通过 hsm_dispatch() 修改，
+ *   2. hsm 引擎（current/last）：仅在派发线程内通过 hsm_dispatch() 修改，
  *      其他线程通过状态切换回调发布的快照（last_state）只读访问；
+ *      屏保信号（screen_off）：派发线程写、任意线程原子读；
  *   3. 定时器配置/活动时间戳：由 PostEvent/NotifyActivity/SetTimeouts 从任意
  *      线程调用，均在 q_lock 内读写；
  *   4. 状态机初始化在派发线程内完成，所有 ENTRY/EXIT 都在派发线程上下文执行；
@@ -50,9 +51,9 @@ thumcam_hfsm_t g_hfsm = {
             [EVENTHUB_CFG_SAVER_TIMEOUT] = HFSM_DEFAULT_SAVER_MS / 1000,
         },
     .q_lock = PTHREAD_MUTEX_INITIALIZER,
-    .q_cond = PTHREAD_COND_INITIALIZER,
-    .init_cond = PTHREAD_COND_INITIALIZER,
     .state_lock = PTHREAD_MUTEX_INITIALIZER,
+    /* q_cond / init_cond 在 ThumCam_HSM_Start 里用 CLOCK_MONOTONIC 条件变量属性
+     * 动态初始化（与 now_ms/timer_now_ms 同一时钟，系统改时间不影响定时等待） */
 };
 
 /* ---- 状态快照原子读写（供派发线程外的线程无锁只读访问） ----
@@ -66,16 +67,6 @@ static inline const hsm_t *hsm_state_load(void)
 static inline void hsm_state_store(const hsm_t *s)
 {
     __atomic_store_n(&g_hfsm.last_state, s, __ATOMIC_RELEASE);
-}
-
-static inline const hsm_t *hsm_saved_load(void)
-{
-    return __atomic_load_n(&g_hfsm.last_saved, __ATOMIC_ACQUIRE);
-}
-
-static inline void hsm_saved_store(const hsm_t *s)
-{
-    __atomic_store_n(&g_hfsm.last_saved, s, __ATOMIC_RELEASE);
 }
 
 /* 编译期确认基类布局约束：super 必须位于结构体首地址（hsm 引擎强转依赖） */
@@ -94,9 +85,6 @@ static long long now_ms(void)
 static void publish_state_snapshot(void)
 {
     hsm_state_store(g_hfsm.super.current);
-    /* 叠加态期间同步发布被保留的业务状态（非叠加期为 NULL），
-     * 供 ThumCam_HSM_IsInState 做"叠加感知"判断 */
-    hsm_saved_store(g_hfsm.super.saved);
 }
 
 /* 向 eventhub 发布状态变化（UI 订阅回执刷新界面）。
@@ -127,7 +115,7 @@ static void notify_state_change(const hsm_t *before, const hsm_t *after)
         return; /* 状态未变化不通知 */
     }
 
-    HSM_WARN("state: %s -> %s", before ? before->name : "NULL", after ? after->name : "NULL");
+    HSM_INFO("state: %s -> %s", before ? before->name : "NULL", after ? after->name : "NULL");
 
     /* 反向发布：UI 等订阅方经 eventhub 收到状态回执后刷新界面 */
     publish_state_changed(after);
@@ -167,6 +155,31 @@ static bool is_user_activity(int sig)
     case MSG_USB_INSERT:
     case MSG_USB_REMOVE:
     case MSG_SD_REMOVE:
+        return true;
+    default:
+        return false;
+    }
+}
+
+/* 屏保息屏中（screen_off 信号）的唤醒类事件：只点亮屏幕，事件本身丢弃不执行
+ *（对齐原屏保叠加态"唤醒即吞事件、不重放业务"的语义）。
+ * 电源键不在此列：WORKING 内做亮/熄屏切换，POWER_OFF/SYS_SLEEP 里是开机/唤醒，
+ * 由各状态自行裁决；MSG_DELAY_PHOTO_TICK 不算用户活动（倒计时继续跑）。 */
+static bool is_screen_wake_event(int sig)
+{
+    switch (sig)
+    {
+    case MSG_USER_ACTIVITY:
+    case MSG_MODE_SELECT:
+    case MSG_REC_START:
+    case MSG_REC_STOP:
+    case MSG_PHOTO_SNAP:
+    case MSG_PHOTO_DELAY:
+    case MSG_PHOTO_DELAY_CANCEL:
+    case MSG_PB_PREV:
+    case MSG_PB_NEXT:
+    case MSG_PB_DELETE:
+    case MSG_PAGE_BACK:
         return true;
     default:
         return false;
@@ -215,7 +228,7 @@ static int queue_pop(hsm_event_t *out, int timeout_ms)
     pthread_mutex_lock(&g_hfsm.q_lock);
     if (g_hfsm.q_count == 0)
     {
-        clock_gettime(CLOCK_REALTIME, &ts);
+        clock_gettime(CLOCK_MONOTONIC, &ts); /* q_cond 以 CLOCK_MONOTONIC 初始化 */
         ts.tv_sec += timeout_ms / 1000;
         ts.tv_nsec += (long)(timeout_ms % 1000) * 1000000L;
         if (ts.tv_nsec >= 1000000000L)
@@ -249,14 +262,15 @@ static void timer_check_locked(void)
      * 拒绝该事件（例如录像态拒绝休眠），定时器就会永久静默——设备再也不休眠。
      * 改为周期性重投后，拒绝只影响当次，下一个周期自动重新武装。 */
 
-    /* 屏保超时：任意业务状态可进（由各状态决定是否响应） */
+    /* 屏保超时：WORKING 统一置 screen_off 信号熄屏（业务状态不跳转、录像不中断） */
     if (g_hfsm.saver_ms > 0 && now >= g_hfsm.next_saver_ms)
     {
         g_hfsm.next_saver_ms = now + g_hfsm.saver_ms;
         (void)queue_push_locked(MSG_SAVER_TIMEOUT, NULL);
     }
 
-    /* 休眠超时：仅预览态响应；录像等状态收到后自行丢弃 */
+    /* 休眠超时：非工作状态响应（停组待机/拍照模式页/设置页 → SYS_SLEEP）；
+     * 录像中/拍照中/USB 中/回放中等工作状态收到后自行丢弃 */
     if (g_hfsm.sleep_ms > 0 && now >= g_hfsm.next_sleep_ms)
     {
         g_hfsm.next_sleep_ms = now + g_hfsm.sleep_ms;
@@ -324,7 +338,20 @@ static void *hfsm_thread_loop(void *arg)
                 pthread_mutex_unlock(&g_hfsm.q_lock);
             }
 
+            /* 屏保息屏中：唤醒类事件只点亮屏幕，事件丢弃不重放 */
+            if (g_hfsm.screen_off && is_screen_wake_event(e.sig))
+            {
+                hsm_set_screen_off(false);
+                continue;
+            }
+
             hsm_dispatch(&g_hfsm.super, &e);
+
+            /* 屏保息屏中业务状态发生跳转（如插 USB 切 USB 态）：随状态切换点亮屏幕 */
+            if (g_hfsm.screen_off && g_hfsm.super.current != before)
+            {
+                hsm_set_screen_off(false);
+            }
 
             /* 派发完成后再通知状态变化：此时目标状态的 ENTRY 已执行完毕 */
             notify_state_change(before, g_hfsm.super.current);
@@ -360,12 +387,26 @@ int ThumCam_HSM_Start(void)
     g_hfsm.q_count = 0;
     g_hfsm.last_tick_ms = now_ms();
     timer_reset_locked();
+
+    /* 条件变量以 CLOCK_MONOTONIC 初始化：queue_pop 的 timedwait 与 now_ms 同源，
+     * 系统改墙上时间不影响定时等待 */
+    {
+        pthread_condattr_t attr;
+        pthread_condattr_init(&attr);
+        pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
+        pthread_cond_init(&g_hfsm.q_cond, &attr);
+        pthread_condattr_destroy(&attr);
+    }
+    pthread_cond_init(&g_hfsm.init_cond, NULL);
     g_hfsm.running = true;
     pthread_mutex_unlock(&g_hfsm.q_lock);
 
     if (pthread_create(&g_hfsm.thread, NULL, hfsm_thread_loop, NULL) != 0)
     {
         g_hfsm.running = false;
+        /* 失败路径回收条件变量，避免下次 Start 对已初始化的 cond 重复 init */
+        pthread_cond_destroy(&g_hfsm.q_cond);
+        pthread_cond_destroy(&g_hfsm.init_cond);
         return -1;
     }
 
@@ -403,6 +444,9 @@ void ThumCam_HSM_Stop(void)
     pthread_mutex_unlock(&g_hfsm.q_lock);
 
     pthread_join(tid, NULL);
+
+    pthread_cond_destroy(&g_hfsm.q_cond);
+    pthread_cond_destroy(&g_hfsm.init_cond);
 
     pthread_mutex_lock(&g_hfsm.q_lock);
     g_hfsm.started = false;
@@ -498,27 +542,26 @@ const char *ThumCam_HSM_GetStateName(void)
 
 bool ThumCam_HSM_IsInState(const hsm_t *state)
 {
-    const hsm_t *s = hsm_state_load();  /* 叶子状态快照（叠加期为叠加态自身） */
-    const hsm_t *sv = hsm_saved_load(); /* 叠加期被保留的业务状态快照 */
+    const hsm_t *s = hsm_state_load(); /* 叶子状态快照 */
 
     if (state == NULL)
     {
         return false;
     }
 
-    /* 叠加感知：叠加期间（如屏保盖在录像上）业务状态仍在运行，
-     * 询问 rec_group 等业务状态时应返回 true，因此同时匹配 saved 链 */
-    if (s != NULL && ((s == state) || hsm_is_child(state, s)))
-    {
-        return true;
-    }
-    return (sv != NULL) && ((sv == state) || hsm_is_child(state, sv));
+    return (s != NULL) && ((s == state) || hsm_is_child(state, s));
+}
+
+bool ThumCam_HSM_IsScreenOff(void)
+{
+    /* 屏保是信号不是状态：息屏期间业务状态照常运行，判屏只看这个标志 */
+    return __atomic_load_n(&g_hfsm.screen_off, __ATOMIC_ACQUIRE);
 }
 
 /* ============================ 诊断信息输出（RShell hsminfo） ============================ */
 
 /* 工作模式名（下标与 thumcam_work_mode_e 对齐） */
-static const char *const s_dump_mode_names[] = {"RECORD", "PHOTO", "TIMELAPSE", "PLAYBACK", "SETTING"};
+static const char *const s_dump_mode_names[] = {"RECORD", "PHOTO", "TIMELAPSE", "SLOW", "PLAYBACK", "SETTING"};
 
 /* 配置项名（下标与 EVENTHUB_CFG_* 对齐） */
 static const char *const s_dump_cfg_names[] = {"RESOLUTION", "LOOP_RECORD",   "WDR",          "FLIP",
@@ -576,13 +619,9 @@ void ThumCam_HSM_DumpInfo(thumcam_info_print_cb print)
         const char *name;
         const hsm_t *state;
     } k_groups[] = {
-        {"IDLE_PREVIEW", &idle_preview_state}, {"SYS_WORKING", &working_state},
-        {"REC_GROUP", &rec_group_state},       {"PHOTO_GROUP", &photo_group_state},
-        {"PLAYBACK", &playback_state},         {"SETTING_MENU", &setting_menu_state},
-        {"SCREEN_DARK_GROUP", &screen_dark_group_state},
-        {"SCREEN_SAVER", &screen_saver_state}, {"SYS_SLEEP", &sys_sleep_state},
-        {"USB_GROUP", &usb_group_state},       {"POWER_OFF", &power_off_state},
-        {"PRODUCT_TEST", &product_test_state},
+        {"SYS_WORKING", &working_state}, {"REC_GROUP", &rec_group_state},       {"PHOTO_GROUP", &photo_group_state},
+        {"PLAYBACK", &playback_state},   {"SETTING_MENU", &setting_menu_state}, {"SYS_SLEEP", &sys_sleep_state},
+        {"USB_GROUP", &usb_group_state}, {"POWER_OFF", &power_off_state},       {"PRODUCT_TEST", &product_test_state},
     };
     char line[256];
     size_t len;
@@ -591,7 +630,7 @@ void ThumCam_HSM_DumpInfo(thumcam_info_print_cb print)
     int q_count, mode, saver_ms, sleep_ms, autooff_ms, delay_sec;
     int cfg[EVENTHUB_CFG_ID_MAX];
     const hsm_t *leaf;
-    const hsm_t *saved;
+    bool screen_off;
 
     /* q_lock 保护的数据一次取齐 */
     pthread_mutex_lock(&g_hfsm.q_lock);
@@ -606,18 +645,15 @@ void ThumCam_HSM_DumpInfo(thumcam_info_print_cb print)
     memcpy(cfg, g_hfsm.cfg_values, sizeof(cfg));
     pthread_mutex_unlock(&g_hfsm.q_lock);
 
-    /* state_lock 保护的状态快照一次取齐 */
-    pthread_mutex_lock(&g_hfsm.state_lock);
-    leaf = g_hfsm.last_state;
-    saved = g_hfsm.last_saved;
-    pthread_mutex_unlock(&g_hfsm.state_lock);
+    /* 状态快照原子读（state_lock 仅保护 user_cb，快照统一走原子通路） */
+    leaf = hsm_state_load();
+    screen_off = ThumCam_HSM_IsScreenOff();
 
     dump_line(print, "================ HSM info ================");
     dump_line(print, "started=%d running=%d queue=%d/%d", (int)started, (int)running, q_count, HFSM_QUEUE_DEPTH);
-    dump_line(print, "state: %s | saved(overlay): %s", (leaf != NULL) ? leaf->name : "NULL",
-              (saved != NULL) ? saved->name : "-");
+    dump_line(print, "state: %s | screen_off: %s", (leaf != NULL) ? leaf->name : "NULL", screen_off ? "yes" : "no");
 
-    /* 所属状态组（叠加期间业务组经 IsInState 的叠加感知仍为 true） */
+    /* 所属状态组 */
     len = 0;
     line[0] = '\0';
     for (i = 0; i < sizeof(k_groups) / sizeof(k_groups[0]); i++)

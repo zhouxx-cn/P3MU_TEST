@@ -63,6 +63,7 @@ static const char *ui_str_en[] = {
     "TL",                                         /* UI_STR_ACT_TIMELAPSE */
     "Mode",                                       /* UI_STR_HINT_SWITCH */
     "Back",                                       /* UI_STR_BACK */
+    "Slow Motion",                                /* UI_STR_SLOW */
 };
 
 /* ------------------- 简体中文 ------------------- */
@@ -118,6 +119,7 @@ static const char *ui_str_zh_cn[] = {
     "延时",
     "切模式",
     "返回",
+    "慢动作",
 };
 
 /* ------------------- 繁體中文 ------------------- */
@@ -173,6 +175,7 @@ static const char *ui_str_zh_tw[] = {
     "縮時",
     "切模式",
     "返回",
+    "慢動作",
 };
 
 /* ------------------- 日本語 ------------------- */
@@ -228,6 +231,7 @@ static const char *ui_str_ja[] = {
     "タイムラプス",
     "切替",
     "戻る",
+    "スローモーション",
 };
 
 /* ------------------- Русский ------------------- */
@@ -283,6 +287,7 @@ static const char *ui_str_ru[] = {
     "Таймлапс",
     "Режим",
     "Назад",
+    "Замедление",
 };
 
 /* ------------------- ไทย ------------------- */
@@ -338,6 +343,7 @@ static const char *ui_str_th[] = {
     "ไทม์แลปส์",
     "เปลี่ยนโหมด",
     "ย้อนกลับ",
+    "สโลว์โมชั่น",
 };
 
 /* ------------------- Tiếng Việt ------------------- */
@@ -393,6 +399,7 @@ static const char *ui_str_vi[] = {
     "TL",
     "Chế độ",
     "Quay lại",
+    "Chuyển động chậm",
 };
 
 /* ------------------- Deutsch ------------------- */
@@ -448,6 +455,7 @@ static const char *ui_str_de[] = {
     "Zeitraffer",
     "Modus",
     "Menü",
+    "Zeitlupe",
 };
 
 /* ------------------- Français ------------------- */
@@ -503,6 +511,7 @@ static const char *ui_str_fr[] = {
     "Timelapse",
     "Mode",
     "Retour",
+    "Ralenti",
 };
 
 /* ------------------- Italiano ------------------- */
@@ -558,6 +567,7 @@ static const char *ui_str_it[] = {
     "Timelapse",
     "Modalità",
     "Indietro",
+    "Slow motion",
 };
 
 /* ------------------- Português ------------------- */
@@ -613,6 +623,7 @@ static const char *ui_str_pt[] = {
     "Timelapse",
     "Modo",
     "Voltar",
+    "Câmera lenta",
 };
 
 /* 各语言表指针（下标 = ui_lang_id_t） */

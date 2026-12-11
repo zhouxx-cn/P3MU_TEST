@@ -25,23 +25,19 @@ top_state（根：永不退出，吞掉一切未处理事件，无 ENTRY/EXIT �
 │
 ├── POWER_OFF          ●叶子 · 上电初始态
 ├── PRODUCT_TEST       ●叶子 · 产测初始态
-└── WORKING            ◆复合态 · INIT → IDLE_PREVIEW
+└── WORKING            ◆复合态 · INIT → REC_GROUP（开机停组待机）
     │
-    ├── IDLE_PREVIEW   ★默认子态（常态，开机终点）
-    │
-    ├── SCREEN_DARK_GROUP  ◇结构组（背光亮灭单点管理：ENTRY 灭 / EXIT 亮）
-    │   ├── SCREEN_SAVER   ●叶子 · 叠加态（TRAN_KEEP 进 / RESUME 出）
-    │   └── SYS_SLEEP      ●叶子 · 休眠
+    ├── SYS_SLEEP      ●叶子 · 休眠（真状态；息屏不是状态，见下方说明）
     │
     ├── PLAYBACK       ●叶子 · 回放
     ├── SETTING_MENU   ●叶子 · 设置
     │
-    ├── PHOTO_GROUP    ◇结构组（无 INIT，仅 ENTRY/EXIT 通道）
+    ├── PHOTO_GROUP    ◇结构组（INIT→UNHANDLED 即停组；ENTRY/EXIT 通道）
     │   ├── PHOTO_SINGLE     ●叶子
     │   └── PHOTO_DELAY      ●叶子
     │
-    ├── REC_GROUP      ◇结构组（无 INIT，仅 ENTRY/EXIT 通道）
-    │   ├── REC_NORMAL       ●叶子
+    ├── REC_GROUP      ◇结构组（INIT→UNHANDLED 即停组；开机/停录后停在组作待机页）
+    │   ├── REC_NORMAL       ●叶子（停录收尾由 EXIT 统一执行）
     │   ├── REC_TIMELAPSE    ●叶子
     │   └── REC_SLOW_MOTION  ●叶子
     │
@@ -51,29 +47,45 @@ top_state（根：永不退出，吞掉一切未处理事件，无 ENTRY/EXIT �
         └── USB_MASS_STORAGE ●叶子
 ```
 
+**树状图（图形版，[hsm_tree.png](hsm_tree.png)）**：
+
+![HSM 状态机树状图](hsm_tree.png)
+
+> **屏保是信号不是状态**：息屏只是 `screen_off` 标志（`g_hfsm.screen_off`），
+> 背光由 `hsm_update_backlight()` 单点控制（灭 = `screen_off` 或 current∈{SYS_SLEEP, POWER_OFF}），
+> 不进状态机树——息屏/亮屏**零 EXIT/ENTRY**，业务链不中断：
+> - 30s 无操作（`MSG_SAVER_TIMEOUT`）→ 事件上浮 WORKING 统一 `hsm_set_screen_off(true)`；
+> - 任意活动事件唤醒 → 派发线程翻转标志并**丢弃该事件**（只亮屏，不重放业务语义）；
+> - `SYS_SLEEP` 仍是真状态（非工作状态超时进入：停组待机/拍照模式页/设置页）。
+> 勿再把息屏建成状态、勿往引擎加 `HSM_TRAN_KEEP` / `HSM_RESUME` 之类的魔改。
+
 三类节点的引擎行为差异：
 
 | 节点类型 | 树上标志 | ENTRY/EXIT | INIT | 能否作 HSM_TRAN 目标 |
 |---|---|---|---|---|
 | 叶子 ● | 无子状态 | 有 | **不写**（default UNHANDLED 即可） | 能 |
 | 复合态 ◆ | 有子状态且要自动落默认子态 | 有 | **必须写**，返回 `HSM_TRAN(&默认子态)` | 能（触发下钻） |
-| 结构组 ◇ | 有子状态但只作归类/通道 | 有 | **不写**，也**不该被**直接跳转 | 不（全工程无此用法） |
+| 结构组 ◇ | 有子状态但只作归类/通道 | 有 | **显式写** `HSM_INIT_SIG → HSM_UNHANDLED()`（即停组） | 能（停组待机：祖先不重 ENTRY，REC_GROUP/PHOTO_GROUP 停录/拍完回组） |
 
-> 全工程仅两处 INIT：`working_state`（[hsm_states_sys.c L134](../icamera/ThumbCamSrc/StateMachine/hsm_states_sys.c)）
-> 与 `usb_group_state`（[hsm_states_usb.c L26](../icamera/ThumbCamSrc/StateMachine/hsm_states_usb.c)）。
+> 全工程仅两处 INIT 下钻（返回 `HSM_TRAN`）：`working_state`（[hsm_states_sys.c](../icamera/ThumbCamSrc/StateMachine/hsm_states_sys.c)）
+> 与 `usb_group_state`（[hsm_states_usb.c](../icamera/ThumbCamSrc/StateMachine/hsm_states_usb.c)）；
+> `rec_group_state` / `photo_group_state` 显式写 INIT→UNHANDLED 表示停组待机。
 
 ---
 
 ## 3. 引擎跳转四步（hsm_tran_ex）
 
-一次 `HSM_TRAN(&target)` 之后，引擎按固定四步执行（[hsm.c L151-234](../icamera/ThumbCamSrc/StateMachine/hsm.c)）：
+一次 `HSM_TRAN(&target)` 之后，引擎按固定四步执行（[hsm.c](../icamera/ThumbCamSrc/StateMachine/hsm.c) 的 `hsm_tran_ex()`）：
 
 ```
 source = me->last（旧状态）   target = me->current（新状态）
 
-第 1 步  求边界     lca_in = hsm_lca(origin, target)      ← origin = saved ?: source
-第 2 步  退出链     source链 ∪ saved链，去掉仍属于目标链的状态，
-                    按"深→浅"排序，逐个发 HSM_EXIT_SIG     ← 先子后父；随后 saved = NULL
+第 1 步  求边界     lca_in = hsm_lca(source, target)
+                    特例：target 是 source 的激活祖先（如子状态回父组待机）时
+                    lca_in 提为 target —— 祖先已激活不重 ENTRY（UML 语义），
+                    进入链为空、INIT 不发，current 停在祖先
+第 2 步  退出链     source 链去掉目标链（target 本身及其祖先）的状态，
+                    自底向上逐个发 HSM_EXIT_SIG            ← 先子后父
 第 3 步  进入链     从 target 沿 parent 上溯到 lca_in（不含）压入 chain[]，
                     再从数组尾往头发 HSM_ENTRY_SIG          ← 先父后子，chain[0] 最后收到
 第 4 步  下钻       只对 chain[0] 发 HSM_INIT_SIG；
@@ -90,65 +102,64 @@ source = me->last（旧状态）   target = me->current（新状态）
 
 ## 4. 跳转宏对照（hsm.h）
 
-| 宏 | 副作用（对 `me`） | 引擎模式 | 典型场景 |
+| 宏 | 副作用（对 `me`） | 引擎行为 | 典型场景 |
 |---|---|---|---|
-| `HSM_TRAN(t)` | `last=current; current=t` | `TRAN_NORMAL`：退源链+进目标链 | 一切常规切换 |
-| `HSM_TRAN_KEEP(t)` | `saved = saved ?: current;` 再同上 | `TRAN_KEEP`：**跳过整个退出块**，零 EXIT | 进屏保等叠加态，业务不中断 |
-| `HSM_RESUME()` | `last=current; current=saved; saved=NULL` | `TRAN_RESUME`：只退叠加态链，**不重发 ENTRY** | 从屏保唤醒回业务态 |
+| `HSM_TRAN(t)` | `last=current; current=t` | 退 source 链 + 进目标链（四步） | 一切切换，含停组待机（target 取激活祖先） |
 
-> 已在叠加态中再次 `HSM_TRAN_KEEP` 不会覆盖 `saved`（保留原业务链）；
-> 无叠加态时误调 `HSM_RESUME()` 引擎断言告警并保持原状态，不会崩溃。
+> 只有这一个跳转宏。屏保息屏不是跳转（纯 `screen_off` 标志，见 §2），
+> 唤醒也不需要宏（派发线程拦截活动事件亮屏）。
 
 ---
 
 ## 5. 典型路径的调用序列
 
-### 例 1 · 同父兄弟：开始录像
+### 例 1 · 同父兄弟：倒计时完成切单拍
 
 ```
-IDLE_PREVIEW --HSM_TRAN(&rec_normal_state)--> REC_NORMAL
+PHOTO_DELAY --HSM_TRAN(&photo_single_state)--> PHOTO_SINGLE
 
-  EXIT  : IDLE_PREVIEW
-  ENTRY : REC_GROUP → REC_NORMAL        ← 结构组先 ENTRY，叶子后 ENTRY
-  INIT  : REC_NORMAL（叶子，无 INIT 分支，下钻即止）
+  EXIT  : PHOTO_DELAY
+  ENTRY : PHOTO_SINGLE                  ← 同父兄弟，父态零回调（进入即拍）
 
-LCA = WORKING：不退不进
+LCA = PHOTO_GROUP：不退不进；开机路径 WORKING INIT 落 REC_GROUP 停组待机（INIT→UNHANDLED，见例 8）。
 ```
 
-### 例 2 · 跨组切换：录像中切拍照
+### 例 2 · 跨组切换：停组待机切拍照模式（停拍照组待机）
 
 ```
-REC_NORMAL --HSM_TRAN(&photo_single_state)--> PHOTO_SINGLE
+REC_GROUP --HSM_TRAN(&photo_group_state)--> PHOTO_GROUP
 
-  EXIT  : REC_NORMAL → REC_GROUP        ← 先子后父
-  ENTRY : PHOTO_GROUP → PHOTO_SINGLE    ← 先父后子（与 EXIT 镜像）
-  INIT  : PHOTO_SINGLE（叶子）
+  EXIT  : REC_GROUP                     ← 跨组退出录像域（停组态无叶子）
+  ENTRY : PHOTO_GROUP                   ← 进拍照域
+  INIT  : PHOTO_GROUP 返回 UNHANDLED    ← 停组待机（拍照模式页），不下钻
 
 LCA = WORKING：不退不进；两组的公共祖先零回调
+（模式选择只到"模式页"不执行动作；录像中/抓拍中一律拒绝，由组内 !is_page
+ 单点 reject；按快门 PHOTO_SNAP 才进 PHOTO_SINGLE 进入即拍）
 ```
 
 ### 例 3 · 进入复合态：插入 USB（INIT 下钻）
 
 ```
-IDLE_PREVIEW --HSM_TRAN(&usb_group_state)--> USB_GROUP
+REC_GROUP（停组待机） --HSM_TRAN(&usb_group_state)--> USB_GROUP
 
-  EXIT  : IDLE_PREVIEW
+  EXIT  : REC_GROUP                     ← 跨组退出录像域（停组态无叶子）
   ENTRY : USB_GROUP                     ← "弹模式选择 UI"在这一步
   INIT  : USB_GROUP 返回 TRAN(&usb_chg_only_state)   ← 下钻！
   ENTRY : USB_CHG_ONLY                  ← "进仅充电"在这一步
   INIT  : USB_CHG_ONLY（叶子，结束）
 
-父态 ENTRY 先于默认子态 ENTRY，中间隔着一次 INIT
+父态 ENTRY 先于默认子态 ENTRY，中间隔着一次 INIT；LCA = WORKING
 ```
 
 ### 例 4 · 复合态退出：拔出 USB
 
 ```
-USB_UVC --HSM_TRAN(&idle_preview_state)--> IDLE_PREVIEW
+USB_UVC --HSM_TRAN(&rec_group_state)--> REC_GROUP
 
   EXIT  : USB_UVC → USB_GROUP           ← USB_GROUP 的 EXIT（停 USB 业务）在子态之后
-  ENTRY : IDLE_PREVIEW
-  INIT  : IDLE_PREVIEW（叶子）
+  ENTRY : REC_GROUP                     ← 进录像域（开机停组待机，不做开机即录）
+  INIT  : REC_GROUP 返回 UNHANDLED      ← 停组待机，不下钻（结构组语义）
 ```
 
 ### 例 5 · 跨大层：长按电源关机
@@ -163,46 +174,57 @@ REC_NORMAL --HSM_TRAN(&power_off_state)--> POWER_OFF
 top_state 永不退出（一切路径的公共终点）
 ```
 
-### 例 6 · 屏保叠加：录像中息屏/唤醒
+### 例 6 · 屏保息屏/唤醒（信号序列，状态零跳转）
 
 ```
-30s 无操作：
-REC_NORMAL --HSM_TRAN_KEEP(&screen_saver_state)--> SCREEN_SAVER
+30s 无操作（MSG_SAVER_TIMEOUT，任意业务态上浮到 WORKING）：
+  WORKING 调 hsm_set_screen_off(true)     ← 只翻 screen_off 标志 + 背光单点判灭
 
-  EXIT  : （0 次！saved = REC_NORMAL，录像链保持运行）
-  ENTRY : SCREEN_DARK_GROUP → SCREEN_SAVER   ← 暗态组 ENTRY 先关背光
-  INIT  : SCREEN_SAVER（叶子）
+  状态跳转  : （0 次！）业务链原样运行——录像中继续录，零 EXIT/ENTRY
 
-任意键唤醒：
-SCREEN_SAVER --HSM_RESUME()--> REC_NORMAL
+任意活动事件唤醒（USER_ACTIVITY / REC_START / PHOTO_SNAP / PAGE_BACK …）：
+  派发线程 screen_off && is_screen_wake_event → hsm_set_screen_off(false) 并丢弃事件
 
-  EXIT  : SCREEN_SAVER → SCREEN_DARK_GROUP   ← 组 EXIT 后开背光
-  ENTRY : （不重发！saved 链无缝续上，录像不重启）
-
-叠加期间业务事件不丢：引擎派发时未处理事件先交 saved 链处理
+  状态跳转  : （0 次！）只亮屏不重放业务（对应原"唤醒事件不补发"语义）
 ```
 
-### 例 7 · 组内互迁：屏保超时进休眠（背光不闪的关键）
+### 例 7 · 停组待机超时进休眠（背光单点，不闪）
 
 ```
-SCREEN_SAVER --HSM_TRAN(&sys_sleep_state)--> SYS_SLEEP
+REC_GROUP（停组） --HSM_TRAN(&sys_sleep_state)--> SYS_SLEEP
 
-  EXIT  : SCREEN_SAVER                ← 只退叠加叶子
-  ENTRY : SYS_SLEEP
+  EXIT  : REC_GROUP
+  ENTRY : SYS_SLEEP                     ← ENTRY 内 hsm_set_screen_off(false) 清息屏残留
   INIT  : SYS_SLEEP（叶子）
 
-LCA = SCREEN_DARK_GROUP：组的 ENTRY/EXIT 不触发，背光保持灭。
-若两态同挂 WORKING（旧结构），屏保 EXIT 开灯 + 休眠 ENTRY 关灯会闪一下——
-这正是暗态组存在的理由：背光作为组的状态属性，组内互迁零切换。
+背光不再挂在组结构上，而是 hsm_update_backlight() 依 screen_off 与 current 单点决定
+（current∈{SYS_SLEEP, POWER_OFF} 灭），任何互迁都不会闪。
+（工作中不进休眠：录像中/拍照中/USB 中/回放中拒绝 `MSG_SLEEP_TIMEOUT`，上浮 WORKING 丢弃）
+```
+
+### 例 8 · 子 → 父：OK 停录回组待机（祖先不重 ENTRY）
+
+```
+REC_NORMAL（叶子无 REC_STOP 处理，事件上浮至组统一裁决）
+  --REC_GROUP: HSM_TRAN(&rec_group_state)--> REC_GROUP
+
+  EXIT  : REC_NORMAL                    ← 只退子（收尾在此统一执行）
+  ENTRY : （0 次！组已激活，祖先不重 ENTRY）
+  INIT  : （0 次！进入链为空，chain[0]==NULL，不发 INIT）
+
+current 停在 REC_GROUP（组函数用 is_page = current==组 区分形态）。
+反向 REC_GROUP --TRAN(&rec_normal_state)--> 开录：lca=rec_group，
+只 ENTRY REC_NORMAL，组不退不进 —— 组 ENTRY/EXIT 仅在跨域进出时触发，
+AAC/MP4 等域资源不随停/开抖动。
 ```
 
 ---
 
 ## 6. 三个容易踩的坑
 
-1. **自跳转无回调**：`target == 当前状态` 时引擎直接 return（[hsm.c L176-180](../icamera/ThumbCamSrc/StateMachine/hsm.c)），
+1. **自跳转无回调**：`target == 当前状态` 时引擎直接 return（[hsm.c](../icamera/ThumbCamSrc/StateMachine/hsm.c) `hsm_tran_ex()` 开头），
    不发 EXIT/ENTRY/INIT。要"重置场景"必须先跳到中间状态再跳回。
-2. **ENTRY/EXIT 内禁止发起跳转**：`hsm_call_state()` 有断言守卫（[hsm.c L136-149](../icamera/ThumbCamSrc/StateMachine/hsm.c)），
+2. **ENTRY/EXIT 内禁止发起跳转**：`hsm_call_state()` 有断言守卫（[hsm.c](../icamera/ThumbCamSrc/StateMachine/hsm.c)），
    回调内 `HSM_TRAN` 会破坏 current/last 一致性，被引擎捕获并回滚。
 3. **复合态漏写 INIT**：进入后停在父态本身，后续事件全由父态处理，子状态成为死代码。
    自查方法：开机后 `hsminfo`（RShell）查看叶子状态是否符合预期。
@@ -214,11 +236,11 @@ LCA = SCREEN_DARK_GROUP：组的 ENTRY/EXIT 不触发，背光保持灭。
 - [ ] 确定树上层级：`.parent` 指向谁（决定 LCA 边界与事件上浮路径）
 - [ ] **叶子**：`default: return HSM_UNHANDLED();`，不写 INIT
 - [ ] **复合态**：必须写 `case HSM_INIT_SIG: return HSM_TRAN(&默认子态);`
-- [ ] **结构组**：不写 INIT；不作为 `HSM_TRAN` 目标；只承载家族事件与 `ThumCam_HSM_IsInState` 判断
-- [ ] 叠加态：入口用 `HSM_TRAN_KEEP`，出口用 `HSM_RESUME()`；普通 `HSM_TRAN` 会退出 saved 业务链
+- [ ] **结构组**：显式写 `case HSM_INIT_SIG: return HSM_UNHANDLED();`（即停组待机）；可作 `HSM_TRAN` 目标（祖先不重 ENTRY，见例 8）；只承载家族事件与 `ThumCam_HSM_IsInState` 判断
+- [ ] 息屏不要建状态：用 `screen_off` 标志 + `hsm_update_backlight()` 背光单点；活动事件唤醒由派发线程 `is_screen_wake_event` 拦截（亮屏丢事件）
 - [ ] 编译后 `ar t` 确认无旧 .o 残留（本工程 `ar crD` 增量归档的已知坑，删/改源文件需重新全量构建）
 - [ ] 用 `hsminfo` 验证切换后的叶子状态与回执
 
 ---
 
-*参考：引擎逻辑与 `doc/hsm-master` 原版保持一致，仅适配改动见 [hsm.c 文件头注释](../icamera/ThumbCamSrc/StateMachine/hsm.c)。*
+*参考：引擎逻辑与上游开源原版（github.com/Ye-Zenghui/hsm，MIT）保持一致，仅适配改动见 [hsm.c 文件头注释](../icamera/ThumbCamSrc/StateMachine/hsm.c)。*

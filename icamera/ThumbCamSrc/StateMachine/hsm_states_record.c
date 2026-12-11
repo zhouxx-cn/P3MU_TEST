@@ -37,71 +37,130 @@ static void rec_notify_stop(void)
 }
 
 /* ==================================================================================
- * REC_GROUP 录像父状态：屏蔽休眠、允许屏保、停止录像统一入口、模式键循环切换
+ * REC_GROUP 录像父状态：开机默认业务域（开机停在本组待机，不做开机即录）。
+ *
+ * 双形态模型：叶子（REC_NORMAL 等）= "录像中"；组本身 = "停录待机的模式页"——
+ * REC_STOP 统一由组裁决 HSM_TRAN 回组（引擎保证：目标为激活祖先时祖先不重
+ * ENTRY，收尾由叶子 EXIT 执行；组 ENTRY/EXIT 只在跨域进出时触发，域资源不抖动）。
+ * 组函数用 is_page 区分形态：停组专属事件（休眠/USB/拍照/PB/停录）按形态分派；
+ * REC_START/MODE_SELECT 不分形态：停组态=分派/切换，录像中由叶子先拒。
  * ================================================================================== */
 static HSM_RET_T rec_group_state_func(hsm_obj_t *me, hsm_event_t *e)
 {
-    (void)me;
+    int is_page = (me->current == &rec_group_state); /* 停录待机=停在组；录像中=停在叶子 */
+
     switch (e->sig)
     {
     case HSM_ENTRY_SIG:
-        /* TODO(业务层): 打开 AAC 音频编码；初始化 MP4 封装上下文 */
-        HWSLOT("REC_GROUP enter");
+        HSM_INFO("REC_GROUP enter");
         return HSM_HANDLED();
 
     case HSM_EXIT_SIG:
-        /* TODO(业务层): 停止 AAC；关闭 MP4 句柄；释放媒体资源 */
-        HWSLOT("REC_GROUP exit");
+        HSM_INFO("REC_GROUP exit");
         return HSM_HANDLED();
 
-    case MSG_REC_STOP:
-        /* 停止录像统一入口，回待机预览 */
-        return HSM_TRAN(&idle_preview_state);
+    case MSG_REC_START: /* 开始录像 = 启动当前模式对应的录像叶子（进入即录） */
+        if (!is_page)
+        {
+            HSM_WARN("REC_GROUP: rec_start rejected while recording");
+            return hsm_reject(EVENTHUB_EV_USH_REC_START, "recording");
+        }
+        Xrs_Video_StartEncode();
+        switch ((thumcam_work_mode_e)g_hfsm.work_mode)
+        {
+        case THUMCAM_MODE_TIMELAPSE:
+            return HSM_TRAN(&rec_timelapse_state);
+        case THUMCAM_MODE_SLOW:
+            return HSM_TRAN(&rec_slow_motion_state);
+        case THUMCAM_MODE_RECORD:
+        default:
+            return HSM_TRAN(&rec_normal_state);
+        }
 
-    case MSG_REC_START:
-        /* 已在录像：拒绝重复开始 */
-        HWSLOT("REC_GROUP: rec_start ignored while recording");
-        return hsm_reject(EVENTHUB_EV_USH_REC_START, "already recording");
+    case MSG_REC_STOP: /* OK 停录统一由组裁决：录像中切回本组待机, 停组态重复停止忽略 */
+        if (is_page)
+        {
+            HSM_WARN("REC_GROUP: rec_stop ignored (idle)");
+            return HSM_HANDLED();
+        }
+        Xrs_Video_StopEncode();
+        return HSM_TRAN(&rec_group_state);
 
-    case MSG_MODE_SELECT:
-        /* 录像中不允许切模式 */
-        HWSLOT("REC_GROUP: mode_select ignored while recording");
-        return hsm_reject(EVENTHUB_EV_USH_MODE_SELECT, "recording");
+    case MSG_MODE_SELECT: /* 切换模式选择 */
+        if (!is_page)
+        {
+            HSM_WARN("REC_GROUP: mode_select rejected while recording");
+            return hsm_reject(EVENTHUB_EV_USH_MODE_SELECT, "recording");
+        }
+        switch ((thumcam_work_mode_e)(intptr_t)e->param)
+        {
+        case THUMCAM_MODE_RECORD:
+        case THUMCAM_MODE_TIMELAPSE:
+        case THUMCAM_MODE_SLOW:
+            /* 已在录像组待机：只换工作模式角标 */
+            hsm_set_work_mode((thumcam_work_mode_e)(intptr_t)e->param);
+            return HSM_HANDLED();
+        case THUMCAM_MODE_PHOTO:
+            hsm_set_work_mode(THUMCAM_MODE_PHOTO);
+            return HSM_TRAN(&photo_group_state);
+        case THUMCAM_MODE_PLAYBACK:
+            hsm_set_work_mode(THUMCAM_MODE_PLAYBACK);
+            return HSM_TRAN(&playback_state);
+        case THUMCAM_MODE_SETTING:
+            hsm_set_work_mode(THUMCAM_MODE_SETTING);
+            return HSM_TRAN(&setting_menu_state);
+        default:
+            HSM_WARN("REC_GROUP: bad mode %d", (int)(intptr_t)e->param);
+            return hsm_reject(EVENTHUB_EV_USH_MODE_SELECT, "bad mode");
+        }
 
-    case MSG_PAGE_BACK:
-        /* 录像中无页面返回语义 */
-        return HSM_HANDLED();
+    case MSG_PAGE_BACK: /* 返回拍摄模式：拍照→拍照组待机，录像族→录像组待机；录像中无页面返回语义 */
+        if (!is_page)
+        {
+            return HSM_HANDLED();
+        }
+        return HSM_TRAN(hsm_page_back_target((intptr_t)e->param));
 
-    case MSG_PB_PREV:
+    case MSG_PB_PREV: /* 录像中拒绝；停组态无回放业务，忽略 */
+        return is_page ? HSM_HANDLED() : hsm_reject(EVENTHUB_EV_USH_PB_PREV, "recording");
     case MSG_PB_NEXT:
+        return is_page ? HSM_HANDLED() : hsm_reject(EVENTHUB_EV_USH_PB_NEXT, "recording");
     case MSG_PB_DELETE:
-        /* 录像中无回放操作 */
-        HWSLOT("REC_GROUP: playback op ignored while recording");
-        return hsm_reject((e->sig == MSG_PB_PREV)   ? EVENTHUB_EV_USH_PB_PREV
-                          : (e->sig == MSG_PB_NEXT) ? EVENTHUB_EV_USH_PB_NEXT
-                                                    : EVENTHUB_EV_USH_PB_DELETE,
-                          "recording");
+        return is_page ? HSM_HANDLED() : hsm_reject(EVENTHUB_EV_USH_PB_DELETE, "recording");
 
-    case MSG_SAVER_TIMEOUT:
-        /* 录像中允许屏保：用保留跳转进入，录像状态链不被退出，录像不停 */
-        return HSM_TRAN_KEEP(&screen_saver_state);
+    case MSG_PHOTO_SNAP: /* 录像中拒绝拍照；停组态切拍照域（单拍进入即拍一张） */
+        if (!is_page)
+        {
+            HSM_WARN("REC_GROUP: photo rejected while recording");
+            return hsm_reject(EVENTHUB_EV_USH_PHOTO_SNAP, "recording");
+        }
+        hsm_set_work_mode(THUMCAM_MODE_PHOTO); /* 停组拍一张也切拍照域 */
+        return HSM_TRAN(&photo_single_state);
 
-    case MSG_SLEEP_TIMEOUT:
-        /* 录像家族拒绝休眠：上浮由 SYS_WORKING 丢弃 */
+    case MSG_PHOTO_DELAY: /* 录像中拒绝；停组态进入倒计时拍照（param = 秒，0 用已配置值） */
+        if (!is_page)
+        {
+            HSM_WARN("REC_GROUP: photo_delay rejected while recording");
+            return hsm_reject(EVENTHUB_EV_USH_PHOTO_DELAY, "recording");
+        }
+        if ((intptr_t)e->param > 0)
+        {
+            ThumCam_HSM_SetDelayPhotoSeconds((int)(intptr_t)e->param);
+        }
+        hsm_set_work_mode(THUMCAM_MODE_PHOTO); /* 倒计时属拍照域 */
+        return HSM_TRAN(&photo_delay_state);
+
+    case HSM_INIT_SIG: /* 结构组对 INIT 返回 UNHANDLED 即"停组待机"（不设默认子状态下钻） */
         return HSM_UNHANDLED();
 
-    case MSG_SD_REMOVE:
-        /* SD 拔出：录像中必须停机，交给 SYS_WORKING 统一处理 */
-        return HSM_UNHANDLED();
-
-    case MSG_PHOTO_SNAP:
-    case MSG_PHOTO_DELAY:
-        /* 录像中不允许拍照（如需录像抓拍功能后续扩展，由业务实现） */
-        HWSLOT("REC_GROUP: photo ignored while recording");
-        return hsm_reject(EVENTHUB_EV_USH_PHOTO_SNAP, "recording");
+    case MSG_SLEEP_TIMEOUT: /* 录像中拒绝休眠；停组态无编码业务，允许休眠 */
+        if (!is_page)
+        {
+            return HSM_HANDLED();
+        }
+        return HSM_TRAN(&sys_sleep_state);
 
     default:
-        HSM_WARN("REC_GROUP: unknown event %d", e->sig);
         return HSM_UNHANDLED();
     }
 }
@@ -119,27 +178,17 @@ static HSM_RET_T rec_normal_state_func(hsm_obj_t *me, hsm_event_t *e)
     switch (e->sig)
     {
     case HSM_ENTRY_SIG:
-        /* TODO(业务层):
-             * 1. 读取配置（分辨率/编码格式/分段参数/循环录像/重力旋转）；
-             * 2. 启动主码流 VENC；
-             * 3. 初始化预录制环形缓存；
-             * 4. 启动 MP4 分片封装。 */
-        Xrs_Video_StartEncode();
-        HWSLOT("REC_NORMAL enter: start record");
+        HSM_INFO("REC_NORMAL enter: start record");
         rec_notify_start(THUMCAM_REC_SUB_NORMAL);
         return HSM_HANDLED();
 
     case HSM_EXIT_SIG:
-        /* TODO(业务层): 停止 VENC；结束 MP4 写入；回收预录缓存 */
-        Xrs_Video_StopEncode();
-        HWSLOT("REC_NORMAL exit: stop record");
+        HSM_INFO("REC_NORMAL exit: stop record");
         rec_notify_stop();
         return HSM_HANDLED();
 
     case MSG_REC_SEGMENT_DONE:
-        /* 分段完成：TODO(业务层) 关闭当前 MP4 段、开启新段（循环录制），
-             * 状态不变 */
-        HWSLOT("REC_NORMAL: segment rollover");
+        HSM_INFO("REC_NORMAL: segment rollover");
         return HSM_HANDLED();
 
     default:
@@ -160,20 +209,17 @@ static HSM_RET_T rec_timelapse_state_func(hsm_obj_t *me, hsm_event_t *e)
     switch (e->sig)
     {
     case HSM_ENTRY_SIG:
-        /* TODO(业务层): 加载缩时间隔参数；配置帧抽取；
-             * 时间戳逻辑由媒体工作队列处理（勿阻塞 HFSM 线程） */
-        HWSLOT("REC_TIMELAPSE enter");
+        HSM_INFO("REC_TIMELAPSE enter");
         rec_notify_start(THUMCAM_REC_SUB_TIMELAPSE);
         return HSM_HANDLED();
 
     case HSM_EXIT_SIG:
-        /* TODO(业务层): 停止编码，完成缩时 MP4 输出 */
-        HWSLOT("REC_TIMELAPSE exit");
         rec_notify_stop();
+        HSM_INFO("REC_TIMELAPSE exit");
         return HSM_HANDLED();
 
     case MSG_REC_SEGMENT_DONE:
-        HWSLOT("REC_TIMELAPSE: segment rollover");
+        HSM_INFO("REC_TIMELAPSE: segment rollover");
         return HSM_HANDLED();
 
     default:
@@ -194,20 +240,17 @@ static HSM_RET_T rec_slow_motion_state_func(hsm_obj_t *me, hsm_event_t *e)
     switch (e->sig)
     {
     case HSM_ENTRY_SIG:
-        /* TODO(业务层): Sensor 切高帧率；配置 VENC；
-             * 时间戳压缩（慢放）由媒体层实现 */
-        HWSLOT("REC_SLOW_MOTION enter");
+        HSM_INFO("REC_SLOW_MOTION enter");
         rec_notify_start(THUMCAM_REC_SUB_SLOW);
         return HSM_HANDLED();
 
     case HSM_EXIT_SIG:
-        /* TODO(业务层): 关高帧率，恢复预览帧率 */
-        HWSLOT("REC_SLOW_MOTION exit");
         rec_notify_stop();
+        HSM_INFO("REC_SLOW_MOTION exit");
         return HSM_HANDLED();
 
     case MSG_REC_SEGMENT_DONE:
-        HWSLOT("REC_SLOW_MOTION: segment rollover");
+        HSM_INFO("REC_SLOW_MOTION: segment rollover");
         return HSM_HANDLED();
 
     default:

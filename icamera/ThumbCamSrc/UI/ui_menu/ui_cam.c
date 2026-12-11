@@ -12,6 +12,7 @@
 #include "ui_page.h"
 #include "ui_popup.h"
 #include "ui_lang.h"
+#include "thumcam_hsm.h"
 #include "eventhub.h"
 #include "eventhub_events.h"
 #include <string.h>
@@ -51,14 +52,6 @@ static ui_hsm_state_t map_hsm_state(const char *name)
     if (0 == strcmp(name, "PRODUCT_TEST"))
     {
         return UI_HSM_PRODUCT_TEST;
-    }
-    if (0 == strcmp(name, "IDLE_PREVIEW"))
-    {
-        return UI_HSM_IDLE_PREVIEW;
-    }
-    if (0 == strcmp(name, "SCREEN_SAVER"))
-    {
-        return UI_HSM_SCREEN_SAVER;
     }
     if (0 == strcmp(name, "SYS_SLEEP"))
     {
@@ -144,11 +137,10 @@ static int biz_event_cb(const eventhub_event_t *event, void *user_data)
 void ui_cam_init(void)
 {
     static const eventhub_event_id_t sub_events[] = {
-        EVENTHUB_EV_SYS_STATE_CHANGED, EVENTHUB_EV_SYS_MODE_CHANGED,
-        EVENTHUB_EV_SYS_CFG_CHANGED,   EVENTHUB_EV_SYS_OP_REJECTED,
-        EVENTHUB_EV_MEDIA_REC_START,   EVENTHUB_EV_MEDIA_REC_STOP,
-        EVENTHUB_EV_SD_INSERT,         EVENTHUB_EV_SD_REMOVE,
-        EVENTHUB_EV_SD_FULL,           EVENTHUB_EV_SD_ERROR,
+        EVENTHUB_EV_SYS_STATE_CHANGED, EVENTHUB_EV_SYS_MODE_CHANGED, EVENTHUB_EV_SYS_CFG_CHANGED,
+        EVENTHUB_EV_SYS_OP_REJECTED,   EVENTHUB_EV_MEDIA_REC_START,  EVENTHUB_EV_MEDIA_REC_STOP,
+        EVENTHUB_EV_SD_INSERT,         EVENTHUB_EV_SD_REMOVE,        EVENTHUB_EV_SD_FULL,
+        EVENTHUB_EV_SD_ERROR,
     };
     unsigned i;
     int ret;
@@ -187,10 +179,10 @@ static int publish_ush(eventhub_event_id_t event_id, int32_t arg1, int32_t arg2)
     {
         return UI_ERR_STATE;
     }
-    /* 屏保/休眠中不产生业务意图：按键仅用于唤醒（HSM 处理原始 KEY 事件） */
-    if (s_hsm_state == UI_HSM_SCREEN_SAVER || s_hsm_state == UI_HSM_SYS_SLEEP)
+    /* 屏保息屏/休眠中不产生业务意图：按键仅用于唤醒（HSM 处理原始 KEY 事件）*/
+    if (ThumCam_HSM_IsScreenOff() || s_hsm_state == UI_HSM_SYS_SLEEP)
     {
-        UI_LOGD("drop intent 0x%08X in state %d", event_id, s_hsm_state);
+        UI_LOGD("drop intent 0x%08X (screen_off or sleep)", event_id);
         return UI_ERR_STATE;
     }
 
@@ -307,7 +299,7 @@ void ui_cam_on_biz(const ui_evt_biz_t *biz)
             break;
         }
         /* 进入回放/设置页前记住拍摄模式，退出时经 PAGE_BACK 恢复 */
-        if ((m == UI_MODE_PLAYBACK || m == UI_MODE_SETTING) && s_mode <= UI_MODE_TIMELAPSE)
+        if ((m == UI_MODE_PLAYBACK || m == UI_MODE_SETTING) && s_mode <= UI_MODE_SLOW)
         {
             s_last_shoot_mode = s_mode;
         }
@@ -339,8 +331,8 @@ void ui_cam_on_biz(const ui_evt_biz_t *biz)
                 ui_page_push(UI_PAGE_SETTING);
             }
             break;
-        case UI_HSM_IDLE_PREVIEW:
-            /* 回到预览：弹出回放/设置/菜单等上层页面 */
+        case UI_HSM_REC:
+            /* 录像模式页（开机停组待机/停录待机同一叶子）：弹出回放/设置/菜单等上层页面 */
             while (top && top->id != UI_PAGE_PREVIEW)
             {
                 ui_page_pop();

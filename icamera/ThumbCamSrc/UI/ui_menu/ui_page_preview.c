@@ -73,6 +73,10 @@ static void refresh_hint(void)
         center = UI_ICO_TIMELAPSE;
         act = UI_STR_ACT_TIMELAPSE;
         break;
+    case UI_MODE_SLOW:
+        center = UI_ICO_SLOW;
+        act = UI_STR_SLOW;
+        break;
     default: /* 回放/设置模式会立刻切页，预览页不展示 */
         break;
     }
@@ -183,15 +187,17 @@ static int preview_on_event(ui_page_t *self, const ui_event_t *evt)
         {
         case UI_MODE_RECORD:
         case UI_MODE_TIMELAPSE:
+        case UI_MODE_SLOW:
             if (ui_cam_is_recording())
             {
                 ui_cam_intent_rec_stop();
             }
             else
             {
-                /* 统一录像入口：录像模式 0 普通 / 延时模式 1 缩时 */
+                /* 统一录像入口：子模式随当前模式（状态机以工作模式为准，param 兼容保留） */
                 ui_cam_intent_rec_start(ui_cam_mode() == UI_MODE_TIMELAPSE ? EVENTHUB_REC_MODE_TIMELAPSE
-                                                                           : EVENTHUB_REC_MODE_NORMAL);
+                                        : ui_cam_mode() == UI_MODE_SLOW   ? EVENTHUB_REC_MODE_SLOW
+                                                                          : EVENTHUB_REC_MODE_NORMAL);
             }
             break;
         case UI_MODE_PHOTO:
@@ -205,7 +211,7 @@ static int preview_on_event(ui_page_t *self, const ui_event_t *evt)
 
     case UI_KEY_UP:
     case UI_KEY_DOWN:
-        /* 3 键布局：上/下（左/右）键循环切换全部 5 个模式；
+        /* 3 键布局：上/下（左/右）键循环切换全部模式；
          * 只发布意图，页面跳转由状态机状态回执驱动（ui_cam_on_biz 导航） */
         {
             int dir = (evt->u.key.code == UI_KEY_DOWN) ? 1 : -1;

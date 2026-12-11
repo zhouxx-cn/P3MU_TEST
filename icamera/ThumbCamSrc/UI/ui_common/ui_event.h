@@ -56,34 +56,32 @@ typedef enum
  *  @note  来源：ui_cam 订阅 eventhub（SYS/MEDIA/STORAGE 域回执）后翻译入队。 */
 typedef enum
 {
-    UI_BIZ_BATTERY = 0,  /**< value: 电量百分比 0~100；aux: 是否充电 0/1 */
-    UI_BIZ_WIFI,         /**< value: 信号 0~100；aux: 0 断开/1 连接 */
-    UI_BIZ_SDCARD,       /**< value: 剩余可录分钟；aux: 0 无卡/1 正常/2 异常 */
-    UI_BIZ_REC_STATE,    /**< value: 0 停止/1 录制中；aux: 已录秒数 */
-    UI_BIZ_MODE,         /**< value: ui_work_mode_t（来自 SYS_MODE_CHANGED 回执） */
-    UI_BIZ_AUDIO,        /**< value: 0 关/1 开 */
-    UI_BIZ_EIS,          /**< value: 0 关/1 开（防抖） */
-    UI_BIZ_TIME,         /**< value: Unix 时间戳(秒) */
-    UI_BIZ_HSM_STATE,    /**< value: ui_hsm_state_t（来自 SYS_STATE_CHANGED 回执） */
-    UI_BIZ_CFG,          /**< value: EVENTHUB_CFG_ID_*；aux: 新值 */
-    UI_BIZ_OP_REJECT,    /**< value: 被拒绝的 USH 事件 ID（来自 SYS_OP_REJECTED） */
+    UI_BIZ_BATTERY = 0, /**< value: 电量百分比 0~100；aux: 是否充电 0/1 */
+    UI_BIZ_WIFI,        /**< value: 信号 0~100；aux: 0 断开/1 连接 */
+    UI_BIZ_SDCARD,      /**< value: 剩余可录分钟；aux: 0 无卡/1 正常/2 异常 */
+    UI_BIZ_REC_STATE,   /**< value: 0 停止/1 录制中；aux: 已录秒数 */
+    UI_BIZ_MODE,        /**< value: ui_work_mode_t（来自 SYS_MODE_CHANGED 回执） */
+    UI_BIZ_AUDIO,       /**< value: 0 关/1 开 */
+    UI_BIZ_EIS,         /**< value: 0 关/1 开（防抖） */
+    UI_BIZ_TIME,        /**< value: Unix 时间戳(秒) */
+    UI_BIZ_HSM_STATE,   /**< value: ui_hsm_state_t（来自 SYS_STATE_CHANGED 回执） */
+    UI_BIZ_CFG,         /**< value: EVENTHUB_CFG_ID_*；aux: 新值 */
+    UI_BIZ_OP_REJECT,   /**< value: 被拒绝的 USH 事件 ID（来自 SYS_OP_REJECTED） */
 } ui_biz_type_t;
 
 /** @brief UI 视角的状态机状态（SYS_STATE_CHANGED payload 状态名 → 本枚举）。
  *  @note  页面导航权威在状态机；ui_cam 按本枚举驱动页面栈 push/pop。 */
 typedef enum
 {
-    UI_HSM_UNKNOWN = 0,    /**< 未就绪/未识别 */
-    UI_HSM_POWER_OFF,      /**< 关机 */
-    UI_HSM_PRODUCT_TEST,   /**< 产测 */
-    UI_HSM_IDLE_PREVIEW,   /**< 待机预览（常态） */
-    UI_HSM_SCREEN_SAVER,   /**< 屏保叠加态（只关背光） */
-    UI_HSM_SYS_SLEEP,      /**< 休眠 */
-    UI_HSM_REC,            /**< 录像家族（普通/延时/慢动作） */
-    UI_HSM_PHOTO,          /**< 拍照家族 */
-    UI_HSM_PLAYBACK,       /**< 文件回放 */
-    UI_HSM_SETTING,        /**< 设置菜单 */
-    UI_HSM_USB,            /**< USB 插入家族 */
+    UI_HSM_UNKNOWN = 0,  /**< 未就绪/未识别 */
+    UI_HSM_POWER_OFF,    /**< 关机 */
+    UI_HSM_PRODUCT_TEST, /**< 产测 */
+    UI_HSM_SYS_SLEEP,    /**< 休眠 */
+    UI_HSM_REC,          /**< 录像家族（普通/延时/慢动作） */
+    UI_HSM_PHOTO,        /**< 拍照家族 */
+    UI_HSM_PLAYBACK,     /**< 文件回放 */
+    UI_HSM_SETTING,      /**< 设置菜单 */
+    UI_HSM_USB,          /**< USB 插入家族 */
 } ui_hsm_state_t;
 
 /** @brief 工作模式（严格对齐拇指相机业务）。 */
@@ -92,6 +90,7 @@ typedef enum
     UI_MODE_RECORD = 0, /**< 录像模式（默认） */
     UI_MODE_PHOTO,      /**< 拍照模式 */
     UI_MODE_TIMELAPSE,  /**< 延时摄影模式 */
+    UI_MODE_SLOW,       /**< 慢动作模式 */
     UI_MODE_PLAYBACK,   /**< 回放模式 */
     UI_MODE_SETTING,    /**< 设置模式 */
     UI_MODE_MAX,

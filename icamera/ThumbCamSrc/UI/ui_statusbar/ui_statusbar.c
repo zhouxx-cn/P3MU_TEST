@@ -52,6 +52,10 @@ static const char *mode_text(ui_work_mode_t m)
         ico = UI_ICO_TIMELAPSE;
         id = UI_STR_TIMELAPSE;
         break;
+    case UI_MODE_SLOW:
+        ico = UI_ICO_SLOW;
+        id = UI_STR_SLOW;
+        break;
     case UI_MODE_PLAYBACK:
         ico = UI_ICO_PLAYBACK;
         id = UI_STR_PLAYBACK;

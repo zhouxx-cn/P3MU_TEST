@@ -28,7 +28,9 @@ static void handle_cfg_update(void *param)
         return;
     }
 
+    pthread_mutex_lock(&g_hfsm.q_lock);
     g_hfsm.cfg_values[cfg_id] = value;
+    pthread_mutex_unlock(&g_hfsm.q_lock);
     HSM_INFO("cfg[%d] = %d", cfg_id, value);
 
     /* 超时类配置立即生效（秒 → 毫秒；休眠超时暂无 UI 配置项，保持原值） */
@@ -61,26 +63,38 @@ static HSM_RET_T power_off_state_func(hsm_obj_t *me, hsm_event_t *e)
     switch (e->sig)
     {
     case HSM_ENTRY_SIG:
-        sysctrl_ui_stop_pushstream();    /* 关送显 */
-        sysctrl_set_backlight_enable(0); /* 灭屏 */
+        sysctrl_ui_stop_pushstream(); /* 关送显 */
+        hsm_set_screen_off(false);    /* 清掉残留屏保信号（值未变时为幂等空操作） */
+        hsm_update_backlight();       /* 背光单点含 POWER_OFF → 灭 */
         HSM_INFO("POWER_OFF enter: system power off");
         return HSM_HANDLED();
 
     case HSM_EXIT_SIG:
-        HWSLOT("POWER_OFF exit: booting");
+        HSM_INFO("POWER_OFF exit: booting");
         return HSM_HANDLED();
 
     case MSG_KEY_POWER_SHORT:
         /* 开机（input_key_ctrl → eventhub KEY 域 → hsm_event.c）：
-         * SYS_WORKING 的 HSM_INIT_SIG 会继续进入 IDLE_PREVIEW */
+         * SYS_WORKING 的 HSM_INIT_SIG 会进入 REC_GROUP（开机停录像域待机） */
         return HSM_TRAN(&working_state);
 
+    case MSG_USER_ACTIVITY:
+    case MSG_KEY_POWER_LONG:
+    case MSG_SAVER_TIMEOUT:
+    case MSG_SLEEP_TIMEOUT:
+    case MSG_AUTO_POWEROFF:
+    case MSG_BAT_LOW:
+    case MSG_OVER_TEMP:
+        /* 待命基态：定时器超时/用户活动/告警类事件无业务意义，静默吞掉
+         *（周期性重投的定时器事件不进 default 告警，避免关机态日志噪音） */
+        return HSM_HANDLED();
+
     case MSG_USB_INSERT:
-        /* 关机状态插 USB：仅充电，不自动开机 */
-        HWSLOT("POWER_OFF: usb insert, charge only");
+        HSM_INFO("POWER_OFF: usb insert, charge only");
         return HSM_HANDLED();
 
     default:
+        HSM_WARN("POWER_OFF: unknown event %d", e->sig);
         return HSM_UNHANDLED();
     }
 }
@@ -100,11 +114,11 @@ static HSM_RET_T product_test_state_func(hsm_obj_t *me, hsm_event_t *e)
     case HSM_ENTRY_SIG:
         /* TODO(业务层): 关预览；加载产测私有 WiFi；启动产测指令服务。
              * 当前阶段仅搭建状态壳，具体产测业务后续实现。 */
-        HWSLOT("PRODUCT_TEST enter");
+        HSM_INFO("PRODUCT_TEST enter");
         return HSM_HANDLED();
 
     case HSM_EXIT_SIG:
-        HWSLOT("PRODUCT_TEST exit");
+        HSM_INFO("PRODUCT_TEST exit");
         return HSM_HANDLED();
 
     case MSG_PRODUCT_TEST_EXIT:
@@ -130,42 +144,45 @@ static HSM_RET_T working_state_func(hsm_obj_t *me, hsm_event_t *e)
     switch (e->sig)
     {
     case HSM_ENTRY_SIG:
-        sysctrl_set_backlight_enable(1);
+        hsm_set_screen_off(false); /* 清开机前的屏保信号残留（值未变时为幂等空操作） */
+        hsm_update_backlight();    /* 开机即亮屏；背光单点管理（见 hsm_internal.c） */
         sysctrl_ui_start_pushstream();
+        /* TODO(业务层): 打开 ISP/VPSS 通路、3A/EIS/重力传感器
+             * （原 IDLE_PREVIEW 的通路职责上移：所有拍摄业务共享，EXIT 不关） */
         HSM_INFO("WORKING enter");
         return HSM_HANDLED();
 
     case HSM_INIT_SIG:
-        /* 工作状态下的默认子状态：待机预览 */
-        return HSM_TRAN(&idle_preview_state);
+        /* 工作状态默认业务：录像组 */
+        return HSM_TRAN(&rec_group_state);
 
     case HSM_EXIT_SIG:
-        HWSLOT("WORKING exit: shutdown");
+        HSM_INFO("WORKING exit: shutdown");
         return HSM_HANDLED();
 
         /* ---- 以下为全局事件（子状态不处理时上浮到这里） ---- */
 
     case MSG_SD_REMOVE:
         /* SD 拔出：录像家族自身会先收到（其父态未拦截则到此），
-             * 统一停录像/弹窗/回预览；其他状态弹窗提示后停留原状态 */
-        HWSLOT("WORKING: sd removed, popup warn");
-        return HSM_TRAN(&idle_preview_state);
+             * 统一停录像/弹窗/落录像域待机；其他状态弹窗提示后停留原状态 */
+        HSM_INFO("WORKING: sd removed, popup warn");
+        return HSM_TRAN(&rec_group_state);
 
     case MSG_USB_INSERT:
         /* USB 插入：停止当前业务（录像则停录）后切 USB_GROUP。
              * 本兜底让"非预览态插 USB"在任意子状态下都生效：
              * 跳转时源业务状态链的 EXIT 会被执行，业务层在 EXIT 里停录/停拍。 */
-        HWSLOT("WORKING: usb insert, stop current business");
+        HSM_INFO("WORKING: usb insert, stop current business");
         return HSM_TRAN(&usb_group_state);
 
     case MSG_BAT_LOW:
         /* TODO(业务层): 弹低电提示；业务层监测到临界电量再投关机事件 */
-        HWSLOT("WORKING: battery low, popup warn");
+        HSM_INFO("WORKING: battery low, popup warn");
         return HSM_HANDLED();
 
     case MSG_OVER_TEMP:
         /* TODO(业务层): 停止编码并弹过热提示；严重过热由业务投递关机 */
-        HWSLOT("WORKING: over temperature, stop encode");
+        HSM_INFO("WORKING: over temperature, stop encode");
         return HSM_HANDLED();
 
     case MSG_KEY_POWER_LONG:
@@ -173,9 +190,15 @@ static HSM_RET_T working_state_func(hsm_obj_t *me, hsm_event_t *e)
         return HSM_TRAN(&power_off_state);
 
     case MSG_KEY_POWER_SHORT:
-        /* WORKING 态电源键短按：亮/熄屏切换。屏保/休眠中的短按由子状态
-             * 自行唤醒处理，能上浮到这里说明当前亮屏 → 熄屏（进屏保叠加态） */
-        return HSM_TRAN_KEEP(&screen_saver_state);
+        /* WORKING 态电源键短按：亮/熄屏切换。屏保是 screen_off 信号不是状态，
+             * 只翻转标志与背光，业务状态不跳转、录像不中断 */
+        hsm_set_screen_off(!ThumCam_HSM_IsScreenOff());
+        return HSM_HANDLED();
+
+    case MSG_USER_ACTIVITY:
+        /* 用户活动：计时已在派发线程重置（thumcam_hsm.c is_user_activity），
+             * 事件本身无业务动作，静默处理避免透传 default 告警 */
+        return HSM_HANDLED();
 
     case MSG_CFG_UPDATE:
         /* 配置类意图统一在此处理（任意 WORKING 子状态生效） */
@@ -187,15 +210,18 @@ static HSM_RET_T working_state_func(hsm_obj_t *me, hsm_event_t *e)
         return HSM_TRAN(&power_off_state);
 
     case MSG_SLEEP_TIMEOUT:
-        /* 休眠超时兜底：能上浮到这里说明子状态（录像家族等）拒绝休眠，
-             * 直接丢弃 */
+        /* 休眠超时兜底：能上浮到这里说明子状态拒绝休眠（录像中/拍照中、USB 中、
+             * 回放中等工作状态），直接丢弃 */
         return HSM_HANDLED();
 
     case MSG_SAVER_TIMEOUT:
-        /* 屏保超时兜底：能上浮到这里说明所有子状态都拒绝屏保，丢弃 */
+        /* 屏保超时：置 screen_off 信号熄屏（WORKING 内统一生效，业务状态不退出、
+             * 录像不中断）；已在息屏则只刷新标志 */
+        hsm_set_screen_off(true);
         return HSM_HANDLED();
 
     default:
+        HSM_WARN("WORKING: drop event!! %d", e->sig);
         return HSM_UNHANDLED();
     }
 }
@@ -204,4 +230,53 @@ hsm_t working_state = {
     .name = "WORKING",
     .parent = &top_state,
     .state_func = HSM_STATE_FUNC(working_state_func),
+};
+
+/* ==================================================================================
+ * SYS_SLEEP 休眠：关 ISP/VENC/音频；唤醒回录像域待机（组）
+ * （从原 hsm_states_preview.c 移入：省电状态并入系统生命周期域）
+ *
+ * 屏保不是状态而是信号（screen_off 标志）：息屏期间业务状态不退出、录像不中断，
+ * 背光统一由 hsm_internal.c 的 hsm_update_backlight() 单点管理
+ * （screen_off 或处于 SYS_SLEEP/POWER_OFF 时灭，否则亮）。
+ * 休眠是真正的状态跳转：进出本态时由 ENTRY/EXIT 触发背光单点重算。
+ * ================================================================================== */
+static HSM_RET_T sys_sleep_state_func(hsm_obj_t *me, hsm_event_t *e)
+{
+    (void)me;
+    switch (e->sig)
+    {
+    case HSM_ENTRY_SIG:
+        sysctrl_ui_stop_pushstream(); /* 关送显 */
+        hsm_set_screen_off(false);    /* 休眠吞掉屏保信号（值未变时为幂等空操作） */
+        hsm_update_backlight();       /* 背光单点含本态 → 灭 */
+        HSM_INFO("SYS_SLEEP enter");
+        return HSM_HANDLED();
+
+    case HSM_EXIT_SIG:
+        sysctrl_ui_start_pushstream(); /* 开送显 */
+        hsm_update_backlight();        /* 离开休眠：按 screen_off 决定背光亮灭 */
+        HSM_INFO("SYS_SLEEP exit");
+        return HSM_HANDLED();
+
+    case MSG_USER_ACTIVITY:
+    case MSG_KEY_POWER_SHORT:
+        /* 任意键唤醒（原始按键 → USER_ACTIVITY / 电源键短按），回录像域待机（组）。
+             * MSG_KEY_POWER_LONG 不在此处理：上浮给 SYS_WORKING 统一关机 */
+        return HSM_TRAN(&rec_group_state);
+
+    case MSG_SLEEP_TIMEOUT:
+    case MSG_SAVER_TIMEOUT:
+        /* 已休眠，吞掉超时事件 */
+        return HSM_HANDLED();
+
+    default:
+        return HSM_UNHANDLED();
+    }
+}
+
+hsm_t sys_sleep_state = {
+    .name = "SYS_SLEEP",
+    .parent = &working_state,
+    .state_func = HSM_STATE_FUNC(sys_sleep_state_func),
 };

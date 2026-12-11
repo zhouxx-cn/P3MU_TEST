@@ -1,6 +1,6 @@
 /**
  * @file    ui_page_menu.c
- * @brief   模式主菜单：录像 / 拍照 / 延时 / 回放 / 设置。
+ * @brief   模式主菜单：录像 / 拍照 / 延时 / 慢动作 / 回放 / 设置。
  *
  * @details
  *  半透明面板叠在视频上，纵向列表 + 焦点高亮。UP/DOWN 移焦点，OK 选择。
@@ -27,6 +27,7 @@ static const menu_item_t s_items[] = {
     {UI_ICO_REC, UI_STR_REC, UI_MODE_RECORD},
     {UI_ICO_PHOTO, UI_STR_PHOTO, UI_MODE_PHOTO},
     {UI_ICO_TIMELAPSE, UI_STR_TIMELAPSE, UI_MODE_TIMELAPSE},
+    {UI_ICO_SLOW, UI_STR_SLOW, UI_MODE_SLOW},
     {UI_ICO_PLAYBACK, UI_STR_PLAYBACK, UI_MODE_PLAYBACK},
     {UI_ICO_SETTING, UI_STR_SETTINGS, UI_MODE_SETTING},
 };
