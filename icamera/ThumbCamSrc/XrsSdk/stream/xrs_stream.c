@@ -18,11 +18,12 @@
 /*! 帧头起始码，录像模块据此校验 */
 #define XRS_FRAME_START_CODE (0xB7010000U)
 
-/*! 负载类型：负载格式标识 */
+/*! 负载类型：负载格式标识（帧头 byLoadType 字段，与 common_pub.h 注释值域一致） */
 #define XRS_LOAD_TYPE_H264 (0x00)
 #define XRS_LOAD_TYPE_H265 (0x04)
 #define XRS_LOAD_TYPE_G711A (0x01)
 #define XRS_LOAD_TYPE_G711U (0x02)
+#define XRS_LOAD_TYPE_AAC (0x06)
 
 /*! ShowTime 时间基准：90KHz */
 #define XRS_SHOWTIME_FREQ (90000U)
@@ -93,7 +94,7 @@ static uint8_t AudioCodecToLoadType(int32_t s32Codec)
     case XRS_AUDIO_CODEC_G711A:
         return XRS_LOAD_TYPE_G711A;
     case XRS_AUDIO_CODEC_AAC:
-        return XRS_LOAD_TYPE_H264; /* AAC 暂未定义独立标识，沿用未使用值 */
+        return XRS_LOAD_TYPE_AAC;
     case XRS_AUDIO_CODEC_G711U:
     default:
         return XRS_LOAD_TYPE_G711U;

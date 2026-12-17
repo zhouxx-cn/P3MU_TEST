@@ -283,6 +283,25 @@ int32_t Xrs_Video_GetSubStreamSize(uint32_t *pwWidth, uint32_t *phHeight)
     return XRS_OK;
 }
 
+int32_t Xrs_Video_GetEncParam(XRS_VIDEO_ENC_PARAM_S *pstParam)
+{
+    if (NULL == pstParam)
+    {
+        return XRS_ERR_PARAM;
+    }
+
+    pthread_mutex_lock(&g_stVideo.mtx);
+    pstParam->s32Codec = g_stVideo.s32Codec;
+    pstParam->u32Width = g_stVideo.u32Width;
+    pstParam->u32Height = g_stVideo.u32Height;
+    pstParam->u32Fps = g_stVideo.u32Fps;
+    pstParam->u32Kbps = g_stVideo.u32Kbps;
+    pstParam->u32Gop = g_stVideo.u32Gop;
+    pthread_mutex_unlock(&g_stVideo.mtx);
+
+    return XRS_OK;
+}
+
 /*!
 *  @brief 视频模块初始化（由 Xrs_Sdk_Init 调用）
 *  @param pstConfig 配置结构体

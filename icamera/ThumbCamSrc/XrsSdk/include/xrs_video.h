@@ -89,6 +89,29 @@ int32_t Xrs_Video_SetGop(uint32_t gop);
  */
 int32_t Xrs_Video_GetSubStreamSize(uint32_t *pwWidth, uint32_t *phHeight);
 
+/**
+ * @brief 主码流编码参数结构（录像/封装侧只读快照）
+ */
+typedef struct
+{
+    int32_t s32Codec;   /* 编码格式，XRS_VIDEO_CODEC_E */
+    uint32_t u32Width;  /* 宽（像素） */
+    uint32_t u32Height; /* 高（像素） */
+    uint32_t u32Fps;    /* 目标帧率 */
+    uint32_t u32Kbps;   /* 目标码率（kbps） */
+    uint32_t u32Gop;    /* I 帧间隔（帧数） */
+} XRS_VIDEO_ENC_PARAM_S;
+
+/**
+ * @brief 查询主码流当前编码参数
+ * @param pstParam 输出参数，编码参数快照
+ * @return XRS_OK 成功，其他为错误码
+ * @note  供录像模块建 MP4 轨时取真值（getVideoInfoCb 数据源）；
+ *        返回的是查询瞬间的参数副本，与实际 VENC 属性的一致性由
+ *        「参数设置须在 StartEncode 前、录像启动前完成」的调用时序保证。
+ */
+int32_t Xrs_Video_GetEncParam(XRS_VIDEO_ENC_PARAM_S *pstParam);
+
 #ifdef __cplusplus
 }
 #endif

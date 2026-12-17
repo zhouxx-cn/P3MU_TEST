@@ -14,6 +14,10 @@
  *     0x06 UI       界面
  *     0x07 DEVICE   电池 / 温度 / USB 等外设
  *     0x08 USH      用户意图（UI Session，UI → HSM 单向业务语义事件）
+ *     0x14 SDKHI    海思 SDK 组件域（recordmng/storagemng/filemng 原生事件经 eventhub_shim
+ *                   透传注册；ID 由 SDK OT_APPCOMM_EVENTID_BASE=0x10000000 |
+ *                   (OT_SUBSYSTEM_REF=4)<<20 组合，实测值域 0x14xxxxxx，
+ *                   与业务域天然不冲突，业务侧直接引用 SDK 组件头文件中的事件枚举订阅）
  *
  * 负载约定：
  *   - 无负载的事件，参数一律放在 arg1 / arg2；
@@ -40,6 +44,8 @@ extern "C"
 #define EVENTHUB_MODULE_UI      (0x06)
 #define EVENTHUB_MODULE_DEVICE  (0x07)
 #define EVENTHUB_MODULE_USH     (0x08)
+#define EVENTHUB_MODULE_SDKHI   (0x14) /* 海思 SDK 组件域（透传，不做业务拆分；仅文档用途，
+                                        * SDK 事件 ID 直接引用 SDK 头文件枚举，不经本宏组合） */
 
 /* ============================ 系统 / 电源 ============================ */
 /** 上电启动（arg1 = 启动原因：0 上电 / 1 电源键开机） */

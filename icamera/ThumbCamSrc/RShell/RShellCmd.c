@@ -27,6 +27,29 @@
 #include "global_macro.h"
 #include "net_api.h"
 #include "thumcam_hsm.h"
+#include "storage_ctrl.h"
+#include "rec_ctrl.h"
+
+/**
+ * @brief  RShell 调试命令：recstart —— 启动一段录像任务（阶段 2 链路验证入口）
+ * @note   生产路径由 HSM REC 状态驱动（阶段 4 接入），本命令仅调试用
+ */
+static void shell_cmd_recstart(int argc, char *argv[])
+{
+    (void)argc;
+    (void)argv;
+    (void)rec_task_start();
+}
+
+/**
+ * @brief  RShell 调试命令：recstop —— 停止当前录像任务（同步封口落盘）
+ */
+static void shell_cmd_recstop(int argc, char *argv[])
+{
+    (void)argc;
+    (void)argv;
+    (void)rec_task_stop();
+}
 
 typedef void (*SHELL_CMD_FUNC)(int argc, char *argv[]);
 
@@ -205,7 +228,9 @@ void shell_cmd_hsminfo(int argc, char *argv[])
 const ShellCmdTblInfo sShellCmdTbl[] = {{"log_enable", shell_set_log_enable}, {"log_level", shell_set_log_level},
                                         {"log_module", shell_set_log_module}, {"circleinfo", shell_cmd_circle_info},
                                         {"netinfo", shell_cmd_netinfo},       {"apswitch", shell_cmd_apswitch},
-                                        {"blswitch", shell_cmd_blswitch},     {"hsminfo", shell_cmd_hsminfo}};
+                                        {"blswitch", shell_cmd_blswitch},     {"hsminfo", shell_cmd_hsminfo},
+                                        {"sdformat", shell_cmd_sdformat},    {"recstart", shell_cmd_recstart},
+                                        {"recstop", shell_cmd_recstop}};
 
 void createShellCmdSymLink(void)
 {

@@ -12,12 +12,11 @@
 #include "sysctrl_common.h"
 #include "param_api.h"
 #include "eventhub_app.h"
+#include "storage_ctrl.h"
+#include "rec_ctrl.h"
 #include "thumcam_hsm.h"
 #include "xrs_sdk.h"
 #include "xrs_video.h"
-#include "SD.h"
-#include "Record.h"
-#include "Player.h"
 #ifdef __SUPPORT_RTSP_DEBUG__
 #include "rtsp_debug.h"
 #endif
@@ -93,19 +92,20 @@ int main(void)
 
     eventhub_app_init(); /* 初始化事件路由模块（注册全部常用事件） */
 
-    SD_Init(); /* 初始化 SD 模块 */
-
     net_init(); /* 网络模块 */
 
     Xrs_Sdk_Init(); /* 初始化 xrssdk */
 
     CQAdapter_Init(); /* 初始化码流循环缓冲区 */
 
-    REC_Init(); /* 初始化录像模块 */
-
-    Player_Init(); /* 初始化播放模块 */
-
     ThumCam_HSM_Start(); /* 启动状态机 */
+
+    (void)storage_ctrl_init(); /* SD 卡存储管理（storagemng 检测线程 + SDK→业务事件桥）
+                                * 失败不阻断主流程：storage_ctrl 内部已打 ERROR 日志，
+                                * 缺失时录像/拍照落盘失败由业务侧 SD_ERROR 事件兜底 */
+
+    (void)rec_ctrl_init(); /* 录像管理（recordmng MediaOps 注入 + SDK 事件注册）
+                            * 仅初始化，不建任务；录像任务由 HSM/RShell 按需启停 */
 
     sysctrl_ui_init(); /* 初始化 UI 模块 */
 

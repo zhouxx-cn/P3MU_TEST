@@ -3,7 +3,7 @@
     * @brief xrssdk 音频模块实现
     *
     * 本模块直接调用基线 AI / AENC 接口，不经由任何中间转发层。
-    * 采集链路：AI(采样) -> 绑定 -> AENC(G711U/G711A 编码) -> 回调 -> 组帧 -> 交给消费方
+    * 采集链路：AI(采样) -> 绑定 -> AENC(AAC/G711 编码) -> 回调 -> 组帧 -> 交给消费方
     *
     * 参数（编码格式/采样率/音量）在启动时下发给基线；音量支持运行时热更新。
     */
@@ -31,8 +31,10 @@
 /*! AENC 模块最大通道数 */
 #define XRS_AENC_MAX_CHN (1)
 
-/*! 音频每帧采样点数（8KHz 下 320 点 = 40ms） */
+/*! 音频每帧采样点数：G711 8KHz 下 320 点 = 40ms */
 #define XRS_AUDIO_SAMPLES_PER_FRM (320)
+/*! AAC 每帧采样点数（AACLC 固定 1024 点，8KHz 下 128ms/帧） */
+#define XRS_AUDIO_AAC_SAMPLES_PER_FRM (1024)
 
 /*! 音频帧缓存数量 */
 #define XRS_AUDIO_CACHE_NUM (3)
@@ -72,7 +74,7 @@ static XRS_AUDIO_S g_stAudio = {.mtx = PTHREAD_MUTEX_INITIALIZER,
 
 /*!
     *  @brief 音频编码数据回调（由基线 AENC 线程调用）
-    *  @param data 真实 G711 码流数据（不含基线帧头）
+    *  @param data 真实音频码流数据（AAC/G711，不含基线帧头）
     *  @param size 数据长度
     *  @return 0
     */
@@ -108,10 +110,23 @@ static AUDIO_TYPE_E CodecToAudioType(int32_t s32Codec)
     {
     case XRS_AUDIO_CODEC_G711A:
         return AUDIO_G711A;
+    case XRS_AUDIO_CODEC_AAC:
+        return AUDIO_AAC;
     case XRS_AUDIO_CODEC_G711U:
     default:
         return AUDIO_G711U;
     }
+}
+
+/*!
+    *  @brief 编码格式转每帧采样点数
+    *  @param s32Codec XRS_AUDIO_CODEC_E
+    *  @return 基线 Aenc_Chn_Open 的 u32NumPerFrm
+    *  @note  AACLC 帧长固定 1024 点，G711 用 40ms 帧（8KHz 下 320 点）
+    */
+static uint32_t CodecToSamplesPerFrm(int32_t s32Codec)
+{
+    return (XRS_AUDIO_CODEC_AAC == s32Codec) ? XRS_AUDIO_AAC_SAMPLES_PER_FRM : XRS_AUDIO_SAMPLES_PER_FRM;
 }
 
 /*!
@@ -269,8 +284,9 @@ int32_t Xrs_Audio_Start(void)
         return XRS_ERR_IO;
     }
 
-    /* 编码类型真正下发到基线 */
-    s32Ret = Aenc_Chn_Open(0, XRS_AENC_CHN, CodecToAudioType(g_stAudio.s32Codec), XRS_AUDIO_SAMPLES_PER_FRM);
+    /* 编码类型真正下发到基线（AAC 每帧 1024 点，G711 每帧 320 点） */
+    s32Ret =
+        Aenc_Chn_Open(0, XRS_AENC_CHN, CodecToAudioType(g_stAudio.s32Codec), CodecToSamplesPerFrm(g_stAudio.s32Codec));
     if (s32Ret < 0)
     {
         XRS_LOG_E("Aenc_Chn_Open failed(%#x)", s32Ret);

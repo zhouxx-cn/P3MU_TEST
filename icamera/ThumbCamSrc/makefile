@@ -18,7 +18,9 @@ include profile
 include ../../baseline/baseline_version.mk
 
 # ---- 功能模块清单 ----
-MODS := PUB Param RShell CircleQueue StateMachine XrsSdk UI eventhub SystemCtrl NET REC SD mp4 Player
+# HiXuanyuanSDK：海思录像/存储栈移植集合（依赖 eventhub 的 shim 提供 SS_EVTHUB_* 实现，
+# 头链被 SystemCtrl/storage_ctrl 引用，须参与编译循环而非仅被链接 find 收集）
+MODS := PUB Param RShell CircleQueue StateMachine XrsSdk UI eventhub HiXuanyuanSDK SystemCtrl NET
 
 # 调试用 RTSP 服务
 ifeq ($(SUPPORT_RTSP_DEBUG),yes)
@@ -43,9 +45,10 @@ LIBS-archives  = $(shell find lib_${TYPE}-static/${PRODUCT_TYPE} -name "*.a" | s
 LIBS-archives += $(shell find ../../baseline/${BASELINE_SDK_LIB} -maxdepth 1 -name "*.a" | sort)
 LIBS-archives += $(shell find ../../baseline/${BASELINE_LIB} -maxdepth 1 -name "*.a" | sort)
 
-# 库搜索路径（-L；协议库在 a/ 子目录）
+# 库搜索路径（-L；协议库在 a/ 子目录，海思 HiXuanyuan SDK 预编译库在 hisdk/ 子目录）
 LIBPATHS  = -Llib_${TYPE}-static/${PRODUCT_TYPE}
 LIBPATHS += $(shell find lib_${TYPE}-static/${PRODUCT_TYPE}/a -type d 2>/dev/null | sed 's/^/-L/')
+LIBPATHS += $(shell find lib_${TYPE}-static/${PRODUCT_TYPE}/hisdk -type d 2>/dev/null | sed 's/^/-L/')
 LIBPATHS += -L../../baseline/$(BASELINE_SDK_LIB)
 LIBPATHS += -L../../baseline/$(BASELINE_LIB)
 
