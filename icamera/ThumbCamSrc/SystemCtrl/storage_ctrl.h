@@ -20,6 +20,11 @@
 #ifndef __STORAGE_CTRL_H__
 #define __STORAGE_CTRL_H__
 
+/* ---- 板级默认（阶段 3 起为存储域单一事实源，filemng_ctrl 直接引用）----
+ * 真机首测核对：ls /dev/mmcblk* 确认分区节点；mount 确认挂载点 */
+#define STORAGE_CTRL_DEV_PATH "/dev/mmcblk0p1"          /* SD 分区节点（storage 组件探测 + 挂载对象） */
+#define STORAGE_CTRL_MNT_PATH "/tmp/app/disk/mmcblk0p1" /* 挂载点（录制/拍照/文件索引落盘根目录） */
+
 #ifdef __cplusplus
 extern "C"
 {

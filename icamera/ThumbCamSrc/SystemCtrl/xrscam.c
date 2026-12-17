@@ -13,6 +13,7 @@
 #include "param_api.h"
 #include "eventhub_app.h"
 #include "storage_ctrl.h"
+#include "filemng_ctrl.h"
 #include "rec_ctrl.h"
 #include "thumcam_hsm.h"
 #include "xrs_sdk.h"
@@ -106,6 +107,10 @@ int main(void)
 
     (void)rec_ctrl_init(); /* 录像管理（recordmng MediaOps 注入 + SDK 事件注册）
                             * 仅初始化，不建任务；录像任务由 HSM/RShell 按需启停 */
+
+    (void)filemng_ctrl_init(); /* 文件索引管理（DTCF 命名/登记/空间监测/断电修复）
+                                * 须在 rec_ctrl_init 后（订阅 RECMNG FILE_END 事件）；
+                                * filemng 就绪由 SD_INSERT 事件驱动，此处仅建桥 */
 
     sysctrl_ui_init(); /* 初始化 UI 模块 */
 

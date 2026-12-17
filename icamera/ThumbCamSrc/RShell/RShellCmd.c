@@ -28,6 +28,7 @@
 #include "net_api.h"
 #include "thumcam_hsm.h"
 #include "storage_ctrl.h"
+#include "filemng_ctrl.h"
 #include "rec_ctrl.h"
 
 /**
@@ -49,6 +50,25 @@ static void shell_cmd_recstop(int argc, char *argv[])
     (void)argc;
     (void)argv;
     (void)rec_task_stop();
+}
+
+/**
+ * @brief  RShell 调试命令：filemng_ls —— 列出 DTCF 索引内的录像/照片文件
+ */
+static void shell_cmd_filemng_ls(int argc, char *argv[])
+{
+    int maxLines = (argc >= 1) ? atoi(argv[0]) : 0;
+    filemng_ctrl_list_files(maxLines);
+}
+
+/**
+ * @brief  RShell 调试命令：filemng_repair —— 手动触发一次断电修复
+ */
+static void shell_cmd_filemng_repair(int argc, char *argv[])
+{
+    (void)argc;
+    (void)argv;
+    (void)filemng_ctrl_repair_now();
 }
 
 typedef void (*SHELL_CMD_FUNC)(int argc, char *argv[]);
@@ -230,7 +250,8 @@ const ShellCmdTblInfo sShellCmdTbl[] = {{"log_enable", shell_set_log_enable}, {"
                                         {"netinfo", shell_cmd_netinfo},       {"apswitch", shell_cmd_apswitch},
                                         {"blswitch", shell_cmd_blswitch},     {"hsminfo", shell_cmd_hsminfo},
                                         {"sdformat", shell_cmd_sdformat},    {"recstart", shell_cmd_recstart},
-                                        {"recstop", shell_cmd_recstop}};
+                                        {"recstop", shell_cmd_recstop},      {"filemng_ls", shell_cmd_filemng_ls},
+                                        {"filemng_repair", shell_cmd_filemng_repair}};
 
 void createShellCmdSymLink(void)
 {

@@ -5,11 +5,15 @@
  * 设计原因：
  *   recordmng 的 SS_RECMNG_Init 是 9 回调注入接口，业务侧必须提供编码属性
  *   查询与编解码启停钩子。ThumbCam 的编码参数真值在 XrsSdk（xrs_video 的
- *   g_stVideo，setter 全部落到基线），故 getVideoInfoCb 直查 XrsSdk 快照，
+ *   g_stVideo，setter 全落到基线），故 getVideoInfoCb 直查 XrsSdk 快照，
  *   而非引入 mapi 层二次维护。
  *
  *   编码启停归状态机（拇指相机预览态也要编码），所以 startVencCb/stopVencCb
  *   空实现：录像只是 CircleQueue 的消费者，不反向控制编码。
+ *
+ *   文件命名权在 filemng（阶段 3）：getFilenameCb 经 filemng_ctrl 向 DTCF
+ *   索引要名（同一名同时完成断电修复登记与循环覆盖计数），文件落盘后由
+ *   filemng_ctrl 订阅 FILE_END 事件登记索引，本模块不感知 DTCF 细节。
  *
  * 时序约束：
  *   编码参数（格式/分辨率/码率）须在 rec_task_start 前设定完成；任务创建后
@@ -17,8 +21,6 @@
  *
  * 风险与注意事项：
  *   - 音频 G711U 调试期：aencCnt=1，AAC 编码器可用后回退
- *   - 文件命名直接落 DTCF 语义目录（DCIM/100MEDIA），filemng 阶段 3 接入后
- *     改为 filemng 统一分配目录与索引，本回调届时只保留命名规则；
  *   - rec_task_stop 为同步封口（isSyncStop=TRUE），写盘慢时耗时数秒，
  *     状态机集成时须经事件/工作线程中转。
  */
@@ -26,11 +28,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
-#include <sys/stat.h>
-#include <sys/types.h>
 
 #include "rec_ctrl.h"
+#include "filemng_ctrl.h" /* filemng_ctrl_gen_rec_name：DTCF 命名 + 修复登记 */
 #include "ss_recordmng.h" /* SDK：SS_RECMNG_* / OT_RECMNG_TaskAttr */
 #include "xrs_video.h"    /* Xrs_Video_GetEncParam：编码参数真值 */
 #include "LogManager.h"
@@ -39,13 +39,6 @@
 #define RC_LOG_E(format...) LOG_E(LOG_MODULE_RECORD, format)
 #define RC_LOG_W(format...) LOG_W(LOG_MODULE_RECORD, format)
 #define RC_LOG_I(format...) LOG_I(LOG_MODULE_RECORD, format)
-
-/* ============================ 板级默认配置 ============================ */
-/* 挂载点须与 storage_ctrl.c 的 STORAGE_CTRL_MNT_PATH 一致（暂各自定义，
- * filemng 接入后统一到一处）；录制目录沿 DTCF 语义（DCIM/100MEDIA） */
-#define REC_CTRL_RECORD_DIR  "/tmp/app/disk/mmcblk0p1/DCIM/100MEDIA"
-#define REC_CTRL_FILE_PREFIX "REC_"
-#define REC_CTRL_FILE_SUFFIX ".mp4"
 
 /* recorder_pro 每视频轨环形缓冲时长：4Mbps 下约 1MB，兼顾断流容忍与内存 */
 #define REC_CTRL_BUFFER_TIME_MS (2000)
@@ -199,48 +192,13 @@ static td_s32 rec_stop_aenc_cb(td_handle aencHdl)
 }
 
 /**
- * @brief  逐级创建目录（等价 mkdir -p，仅支持绝对路径，层级浅直接展开）
- * @return 0 目录已就绪；-1 创建失败
- */
-static int rec_mkdirs(const char *path)
-{
-    char buf[256];
-    size_t len = strlen(path);
-    if (len == 0 || len >= sizeof(buf))
-    {
-        return -1;
-    }
-    memcpy(buf, path, len + 1);
-
-    for (size_t i = 1; i < len; i++)
-    {
-        if (buf[i] != '/')
-        {
-            continue;
-        }
-        buf[i] = '\0';
-        if (mkdir(buf, 0755) != 0 && errno != EEXIST)
-        {
-            RC_LOG_E("mkdir %s failed", buf);
-            return -1;
-        }
-        buf[i] = '/';
-    }
-    if (mkdir(buf, 0755) != 0 && errno != EEXIST)
-    {
-        RC_LOG_E("mkdir %s failed", buf);
-        return -1;
-    }
-    return 0;
-}
-
-/**
  * @brief  getFilenameCb：recorder_pro 建文件时索取文件名
  * @param[out] filename 输出文件名集合（单文件：recFileCnt=1）
  * @param[in]  privData 未使用
- * @return TD_SUCCESS 成功
- * @note   命名 REC_yyyymmdd_hhmmss.mp4；目录缺失时逐级创建（SD 挂载后
- *         首次录像时目录可能尚未建立）
+ * @return TD_SUCCESS 成功；TD_FAILURE filemng 未就绪 / DTCF 名额耗尽
+ * @note   阶段 3 起命名权归 filemng（DTCF 语义：<mnt>/norm/xxx.MP4），
+ *         同名调用内部完成断电修复登记（.LastFileName 清单）与循环覆盖
+ *         计数（recordingCnt++）；SD 未挂载时直接失败，recstart 返回错误
  */
 static td_s32 rec_get_filename_cb(OT_RECMNG_Filename *filename, const td_void *privData)
 {
@@ -250,26 +208,8 @@ static td_s32 rec_get_filename_cb(OT_RECMNG_Filename *filename, const td_void *p
         return TD_FAILURE;
     }
 
-    if (rec_mkdirs(REC_CTRL_RECORD_DIR) != 0)
+    if (filemng_ctrl_gen_rec_name(filename->recFilename[0], OT_APPCOMM_MAX_FILENAME_LEN) != 0)
     {
-        RC_LOG_E("mkdirs %s failed", REC_CTRL_RECORD_DIR);
-        return TD_FAILURE;
-    }
-
-    time_t now = time(NULL);
-    struct tm tm_now;
-    if (localtime_r(&now, &tm_now) == NULL)
-    {
-        RC_LOG_E("localtime_r failed");
-        return TD_FAILURE;
-    }
-
-    int ret = snprintf(filename->recFilename[0], OT_APPCOMM_MAX_FILENAME_LEN, "%s/%s%04d%02d%02d_%02d%02d%02d%s",
-                       REC_CTRL_RECORD_DIR, REC_CTRL_FILE_PREFIX, tm_now.tm_year + 1900, tm_now.tm_mon + 1,
-                       tm_now.tm_mday, tm_now.tm_hour, tm_now.tm_min, tm_now.tm_sec, REC_CTRL_FILE_SUFFIX);
-    if (ret <= 0 || ret >= OT_APPCOMM_MAX_FILENAME_LEN)
-    {
-        RC_LOG_E("snprintf filename failed: %d", ret);
         return TD_FAILURE;
     }
     filename->recFileCnt = 1;
@@ -352,7 +292,10 @@ int rec_task_start(void)
     file->dataSrc.embeddedThmHdl = OT_INVALID_HANDLE;
     file->playFps = -1;                 /* 用编码帧率 */
     file->muxerCfg.muxerType = OT_RECMNG_MUXER_MP4;
-    file->muxerCfg.muxerCfg.mp4Cfg.repairUnit = 0; /* 首期不开断电修复（filemng 阶段一并定） */
+    /* 阶段 3 开启断电修复：repairUnit 取合法下限 10MB（范围 [10M,500M]），
+     * 每写 10MB 产出一份修复索引，配合 filemng 上电 SS_MP4_RepairFile；
+     * 写放大代价 = 每 10MB 一次索引刷盘，4Mbps 码流约 20s 一次，可接受 */
+    file->muxerCfg.muxerCfg.mp4Cfg.repairUnit = (10 * 1024 * 1024);
     file->muxerCfg.preAllocUnit = 0;
     file->muxerCfg.vbufSize = REC_CTRL_VBUF_SIZE;
 

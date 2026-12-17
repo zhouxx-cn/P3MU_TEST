@@ -17,6 +17,7 @@ INCPATH += -I../RShell -I../SD -I../REC -I../mp4/ -I../Player
 INCPATH += $(addprefix -I,$(shell find ../HiXuanyuanSDK/middleware ../HiXuanyuanSDK/ndk ../HiXuanyuanSDK/stub -type d 2>/dev/null))
 INCPATH += -I../HiXuanyuanSDK/module/storagemng/include \
            -I../HiXuanyuanSDK/module/recordmng/include \
+           -I../HiXuanyuanSDK/module/filemng/include \
            -I../HiXuanyuanSDK/module/utils/include \
            -I../HiXuanyuanSDK/module/storage/include \
            -I../HiXuanyuanSDK/module/log/include

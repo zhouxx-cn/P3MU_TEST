@@ -38,10 +38,8 @@
 #define ST_LOG_I(format...) LOG_I(LOG_MODULE_SD, format)
 
 /* ============================ 板级默认配置 ============================ */
-/* 真机首测核对：ls /dev/mmcblk* 确认分区节点；mount 确认挂载点 */
-#define STORAGE_CTRL_DEV_PATH "/dev/mmcblk0p1"          /* SD 分区节点（storage 组件探测 + 挂载对象） */
-#define STORAGE_CTRL_MNT_PATH "/tmp/app/disk/mmcblk0p1" /* 挂载点（录制/拍照落盘根目录） */
-#define STORAGE_CTRL_DEV_PORT 0                         /* MCI0：板载 SD 卡槽 */
+/* 分区节点/挂载点定义在 storage_ctrl.h（存储域单一事实源，filemng_ctrl 共用） */
+#define STORAGE_CTRL_DEV_PORT 0 /* MCI0：板载 SD 卡槽 */
 
 /* ============================ 内部状态 ============================ */
 

@@ -4,6 +4,7 @@
 */
 
 #include <stdint.h>
+#include "rec_ctrl.h"
 #include "thumcam_hsm.h"
 #include "hsm_internal.h"
 #include "eventhub.h"
@@ -179,11 +180,13 @@ static HSM_RET_T rec_normal_state_func(hsm_obj_t *me, hsm_event_t *e)
     {
     case HSM_ENTRY_SIG:
         HSM_INFO("REC_NORMAL enter: start record");
+        rec_task_start();
         rec_notify_start(THUMCAM_REC_SUB_NORMAL);
         return HSM_HANDLED();
 
     case HSM_EXIT_SIG:
         HSM_INFO("REC_NORMAL exit: stop record");
+        rec_task_stop();
         rec_notify_stop();
         return HSM_HANDLED();
 

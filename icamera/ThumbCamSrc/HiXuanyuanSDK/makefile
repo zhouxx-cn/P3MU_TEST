@@ -14,11 +14,18 @@
 #  stub/           替身头（ss_mpi_* / ot_mapi_disp_arch：recordmng 被动 include 链
 #                  引用、无调用，防未定义符号；与 baseline 头同名时以本目录优先）
 # 事件接入：SDK 组件的 SS_EVTHUB_* 由 ../eventhub/eventhub_shim.c 提供实现，不链 SDK libeventhub.a
+
+# ---- DCF/DTCF 二选一（SDK Kconfig choice 语义，头文件随 DTCF 配置）----
+#  EXCLUDE_SRCS 必须在 include common.mak 之前定义：common.mak 的
+#  SOURCES := $(filter-out $(EXCLUDE_SRCS),...) 为立即赋值，include 后再
+#  定义无效（曾致 dcf/dtcf 两份实现同入一库，链接期 multiple definition）
+EXCLUDE_SRCS := module/filemng/src/ss_filemng_dcf.c
+
 include ../common.mak
 
 # ---- Kconfig 等价宏（与 SDK Kconfig 选项对齐，勿随意增减）----
 #  录像格式 choice：MP4=y / TS=n（TS 依赖 DTCF 且需额外链 ts 库，暂不启用）
-#  文件管理规则 choice：DTCF=y / DCF=n（Kconfig choice 互斥，下方 EXCLUDE_SRCS 剔除 dcf 实现）
+#  文件管理规则 choice：DTCF=y / DCF=n（Kconfig choice 互斥，EXCLUDE_SRCS 剔除 dcf 实现）
 #  CONFIG_FILEMNG_DTCF：filemng spacemonitor 的 DTCF 字段开关（与 CONFIG_DTCF 成对）
 #  CONFIG_SENSOR_CNT=1：拇指相机单摄
 CFLAGS += -DCONFIG_RECORDMNG_MP4=1 -DCONFIG_DTCF=1 -DCONFIG_FILEMNG_DTCF=1 -DCONFIG_SENSOR_CNT=1 -DCONFIG_MUXER=1 -DCONFIG_DEMUXER=1
@@ -26,9 +33,6 @@ CFLAGS += -DCONFIG_RECORDMNG_MP4=1 -DCONFIG_DTCF=1 -DCONFIG_FILEMNG_DTCF=1 -DCON
 # 工程自有宏为 -D__Hi3516CV608__（大小写不同不匹配），baseline 即 CV610 MPP，
 # 此处补齐 __HI3516CV610__ 使 stg_devinfo/stg_fstool 走 CV610 分支
 CFLAGS += -D__HI3516CV610__
-
-# ---- DCF/DTCF 二选一（SDK Kconfig choice 语义，头文件随 DTCF 配置）----
-EXCLUDE_SRCS := module/filemng/src/ss_filemng_dcf.c
 
 # ---- SDK 头镜像与 baseline MPP 头（securec.h/ot_type.h 等取自 baseline 原生头）----
 INCPATH += -I$(addprefix ../../../baseline/,$(BASELINE_SDK_INCLUDE))

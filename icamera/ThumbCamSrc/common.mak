@@ -12,6 +12,7 @@
 #
 #  模块可用的定制点：
 #    EXCLUDE_SRCS  排除的源文件（相对模块目录，如 systemd/systemd.c）
+#                  注意：必须写在 include 本文件之前（下方 filter-out 为立即赋值）
 #    CFLAGS/INCPATH/LFLAGS  按需追加（include 前后均可，模块自身写在 include 前）
 # =============================================================================
 
