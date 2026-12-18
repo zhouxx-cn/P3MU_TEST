@@ -76,13 +76,13 @@
 
 /* ============================ 内部状态 ============================ */
 
-static int s_inited;                            /* 0 未初始化 / 1 已初始化 */
-static volatile int s_diskReady;                /* SetDiskState(TRUE) 成功后置 1 */
-static eventhub_subscriber_t s_sub;             /* 业务桥订阅者（SD + SDK 域事件共用） */
-static pthread_t s_workTid;                     /* 就绪编排工作线程 */
-static volatile int s_quit;                     /* 工作线程退出标志（仅进程退出置位） */
-static sem_t s_reqSem;                          /* 请求信号量（回调内 post，异步安全） */
-static int s_reqFlag;                           /* 待处理请求位（FM_REQ_*） */
+static int s_inited;                                         /* 0 未初始化 / 1 已初始化 */
+static volatile int s_diskReady;                             /* SetDiskState(TRUE) 成功后置 1 */
+static eventhub_subscriber_t s_sub;                          /* 业务桥订阅者（SD + SDK 域事件共用） */
+static pthread_t s_workTid;                                  /* 就绪编排工作线程 */
+static volatile int s_quit;                                  /* 工作线程退出标志（仅进程退出置位） */
+static sem_t s_reqSem;                                       /* 请求信号量（回调内 post，异步安全） */
+static int s_reqFlag;                                        /* 待处理请求位（FM_REQ_*） */
 static pthread_mutex_t s_reqMtx = PTHREAD_MUTEX_INITIALIZER; /* 保护 s_reqFlag */
 
 /* ============================ 就绪编排（工作线程上下文） ============================ */
@@ -114,7 +114,8 @@ static void filemng_process_mount(void)
     (void)snprintf(commCfg.mntPath, sizeof(commCfg.mntPath), "%s", STORAGE_CTRL_MNT_PATH);
     commCfg.repairCfg.enable = TD_TRUE;
     commCfg.repairCfg.isParseExtraMdat = TD_TRUE; /* 解析 mdat 尾部残留帧，修复率更高 */
-    (void)snprintf(commCfg.repairCfg.rootPath, sizeof(commCfg.repairCfg.rootPath), "%s", STORAGE_CTRL_MNT_PATH);
+    /* 尾斜杠：repairer 拼接为 rootPath+topDirName 直连 */
+    (void)snprintf(commCfg.repairCfg.rootPath, sizeof(commCfg.repairCfg.rootPath), "%s/", STORAGE_CTRL_MNT_PATH);
     (void)snprintf(commCfg.repairCfg.topDirName, sizeof(commCfg.repairCfg.topDirName), "%s", FM_REPAIR_TOPDIR);
 
     (void)snprintf(dtcfCfg.rootDir, sizeof(dtcfCfg.rootDir), "%s", FM_ROOT_DIR);
@@ -122,7 +123,7 @@ static void filemng_process_mount(void)
     (void)snprintf(dtcfCfg.dirNames[DTCF_DIR_PHOTO_FRONT], OT_DIR_LEN_MAX, "%s", FM_DIR_PHOTO);
     /* sharePercent=0：不做录像/紧急分区配比（拇指相机单录像目录）；preAlloc=0 */
     dtcfCfg.sharePercent = 0;
-    dtcfCfg.warningStage = (td_u32)((fsInfo.u64TotalSize >> 20) * FM_WARN_STAGE_PCT / 100);   /* Byte→MB */
+    dtcfCfg.warningStage = (td_u32)((fsInfo.u64TotalSize >> 20) * FM_WARN_STAGE_PCT / 100); /* Byte→MB */
     dtcfCfg.guaranteedStage = (td_u32)((fsInfo.u64TotalSize >> 20) * FM_GUAR_STAGE_PCT / 100);
 
     td_s32 ret = SS_FILEMNG_Init(&commCfg, &dtcfCfg);
@@ -270,7 +271,8 @@ static int filemng_bridge_handler(const eventhub_event_t *event, void *user_data
     /* 录像文件落盘完成：登记进 DTCF 索引（payload = 完整路径）。
      * ENOTMAIN=非主文件（子码流名）、EEXIST=已登记，均为良性 */
     case EVENTHUB_EV_RECMNG_FILE_END:
-    case EVENTHUB_EV_RECMNG_MANUAL_SPLIT_FILE_END: {
+    case EVENTHUB_EV_RECMNG_MANUAL_SPLIT_FILE_END:
+    {
         const td_char *filePath = (const td_char *)event->payload; /* hub payload 为 uint8_t[] */
         td_s32 ret = SS_FILEMNG_AddFile(filePath);
         if (ret == OT_FILEMNG_ENOTMAIN || ret == OT_FILEMNG_EEXIST)
@@ -490,16 +492,30 @@ void filemng_ctrl_list_files(int maxLines)
         maxLines = FM_LIST_DEFAULT_MAX;
     }
 
-    /* 重扫并收敛搜索范围（内部 SS_DTCF_Scan），随后按索引取文件路径 */
+    /* 重扫并收敛搜索范围（内部 SS_DTCF_Scan）。两个计数语义不同：
+     * fileObjCnt=卡上实况（含录制中未登记文件），GetFileObjCnt=totalObjCnt
+     * （已登记数，FILE_END AddFile 才更新）——GetFileByIndex 越界校验用的是
+     * 后者，遍历上限必须取登记数，否则录制中会误报尾部 EINVAL */
     ret = SS_FILEMNG_SetSearchScope(dirs, 2, &fileObjCnt);
     if (ret != TD_SUCCESS)
     {
         FM_LOG_E("SetSearchScope failed: 0x%08x", ret);
         return;
     }
-    FM_LOG_I("dtcf file objects: %u", fileObjCnt);
+    td_u32 regCnt = 0;
+    ret = SS_FILEMNG_GetFileObjCnt(OT_FILEMNG_FILE_TYPE_BUTT, &regCnt);
+    if (ret != TD_SUCCESS)
+    {
+        FM_LOG_E("GetFileObjCnt failed: 0x%08x", ret);
+        return;
+    }
+    FM_LOG_I("disk files: %u, registered: %u", fileObjCnt, regCnt);
+    if (fileObjCnt > regCnt)
+    {
+        FM_LOG_W("%u file(s) pending registration (recording in progress?)", fileObjCnt - regCnt);
+    }
 
-    td_u32 shown = (fileObjCnt > (td_u32)maxLines) ? (td_u32)maxLines : fileObjCnt;
+    td_u32 shown = (regCnt > (td_u32)maxLines) ? (td_u32)maxLines : regCnt;
     for (td_u32 i = 0; i < shown; i++)
     {
         td_char path[OT_APPCOMM_MAX_PATH_LEN];
@@ -511,9 +527,9 @@ void filemng_ctrl_list_files(int maxLines)
         }
         FM_LOG_I("[%u] %s", i, path);
     }
-    if (fileObjCnt > shown)
+    if (regCnt > shown)
     {
-        FM_LOG_I("... (%u more)", fileObjCnt - shown);
+        FM_LOG_I("... (%u more)", regCnt - shown);
     }
 }
 

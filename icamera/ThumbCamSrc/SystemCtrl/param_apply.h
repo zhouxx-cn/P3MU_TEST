@@ -78,8 +78,7 @@ typedef struct
 /**
  * @brief  启动挂载：缺键补默认值 + 越界 clamp（一次 param_save 合并落盘）
  * @note   须在 param_init() 之后、XrsSdk init 之前调用（xrs_config 启动直读
- *         [XRS_VIDEO]/[XRS_AUDIO]，补键后读到的才是完整树）；分辨率按
- *         MainWidth/Height 反查档位表，旧配置在表内即兼容
+ *         [XRS_VIDEO]/[XRS_AUDIO]，补键后读到的才是完整树）；
  */
 int param_apply_init(void);
 

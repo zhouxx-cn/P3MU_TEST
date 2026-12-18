@@ -55,7 +55,7 @@ static int pa_apply_volume(int v)
 
 static int pa_apply_audio_switch(int v)
 {
-    return pa_apply_volume(v ? param_get_value_int("AUDIO_IN", "Volume", 90) : 0);
+    return pa_apply_volume(v ? param_get_value_int("AudioIn", "Volume", 90) : 0);
 }
 
 static int pa_apply_saver_timeout(int v)
@@ -121,20 +121,20 @@ static int pa_apply_enc_type(int v)
 /* 分发表（分辨率只存档位 ResGear，W/H/Fps 映射在 XrsSdk） */
 static const param_item_t s_table[] = {
     /*  cfg_id                 section    key                vmin vmax dflt eff  rec_rej  apply                */
-    {CFG_ID_RESOLUTION, "VIDEO", "ResGear", 0, XRS_VIDEO_GEAR_MAX, 0, PA_EFFECT_C, true, pa_apply_resolution},
-    {CFG_ID_ENC_TYPE, "VIDEO", "MainEncType", 0, 1, 1, PA_EFFECT_C, true, pa_apply_enc_type},
-    {CFG_ID_LOOP_RECORD, "RECORD", "LoopRecEnable", 0, 1, 0, PA_EFFECT_C, true, NULL},
-    {CFG_ID_REC_SPLIT, "RECORD", "SplitTimeSec", 0, 300, 0, PA_EFFECT_C, true, NULL},
-    {CFG_ID_REC_PRE_ENABLE, "RECORD", "PreRecEnable", 0, 1, 0, PA_EFFECT_C, true, NULL},
-    {CFG_ID_REC_PRE_SEC, "RECORD", "PreRecTimeSec", 1, 10, 5, PA_EFFECT_C, true, NULL},
-    {CFG_ID_AUDIO, "AUDIO_IN", "Enable", 0, 1, 1, PA_EFFECT_A, false, pa_apply_audio_switch},
-    {CFG_ID_AUDIO_IN, "AUDIO_IN", "Volume", 0, 100, 90, PA_EFFECT_A, false, pa_apply_volume}, /* mic */
-    {CFG_ID_AUDIO_OUT, "AUDIO_OUT", "Volume", 0, 100, 90, PA_EFFECT_A, false, NULL},          /* 喇叭，生效链后续接 */
-    {CFG_ID_FPS, "VIDEO", "MainFps", 1, 120, 30, PA_EFFECT_C, true, pa_apply_fps},
-    {CFG_ID_SAVER_TIMEOUT, "SYSTEM", "SaverTimeoutSec", 0, 1800, 60, PA_EFFECT_A, false, pa_apply_saver_timeout},
-    {CFG_ID_AUTO_POWEROFF, "SYSTEM", "AutoPoweroffSec", 0, 3600, 0, PA_EFFECT_A, false, pa_apply_auto_poweroff},
-    {CFG_ID_LANGUAGE, "SYSTEM", "Language", 0, 15, 0, PA_EFFECT_A, false, NULL},
-    {CFG_ID_WATERMARK, "OSD", "WatermarkEnable", 0, 1, 1, PA_EFFECT_A, false, NULL},
+    {CFG_ID_RESOLUTION, "Video", "ResGear", 0, XRS_VIDEO_GEAR_MAX, 0, PA_EFFECT_C, true, pa_apply_resolution},
+    {CFG_ID_ENC_TYPE, "Video", "MainEncType", 0, 1, 1, PA_EFFECT_C, true, pa_apply_enc_type},
+    {CFG_ID_LOOP_RECORD, "Record", "LoopRecEnable", 0, 1, 0, PA_EFFECT_C, true, NULL},
+    {CFG_ID_REC_SPLIT, "Record", "SplitTimeSec", 0, 300, 0, PA_EFFECT_C, true, NULL},
+    {CFG_ID_REC_PRE_ENABLE, "Record", "PreRecEnable", 0, 1, 0, PA_EFFECT_C, true, NULL},
+    {CFG_ID_REC_PRE_SEC, "Record", "PreRecTimeSec", 1, 10, 5, PA_EFFECT_C, true, NULL},
+    {CFG_ID_AUDIO, "AudioIn", "Enable", 0, 1, 1, PA_EFFECT_A, false, pa_apply_audio_switch},
+    {CFG_ID_AUDIO_IN, "AudioIn", "Volume", 0, 100, 90, PA_EFFECT_A, false, pa_apply_volume}, /* mic */
+    {CFG_ID_AUDIO_OUT, "AudioOut", "Volume", 0, 100, 90, PA_EFFECT_A, false, NULL},          /* 喇叭，生效链后续接 */
+    {CFG_ID_FPS, "Video", "MainFps", 1, 120, 30, PA_EFFECT_C, true, pa_apply_fps},
+    {CFG_ID_SAVER_TIMEOUT, "System", "SaverTimeoutSec", 0, 1800, 60, PA_EFFECT_A, false, pa_apply_saver_timeout},
+    {CFG_ID_AUTO_POWEROFF, "System", "AutoPoweroffSec", 0, 3600, 0, PA_EFFECT_A, false, pa_apply_auto_poweroff},
+    {CFG_ID_LANGUAGE, "System", "Language", 0, 15, 0, PA_EFFECT_A, false, NULL},
+    {CFG_ID_WATERMARK, "OsdCfg", "WatermarkEnable", 0, 1, 1, PA_EFFECT_A, false, NULL},
 };
 #define PA_TABLE_NUM (sizeof(s_table) / sizeof(s_table[0]))
 
