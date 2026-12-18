@@ -4,7 +4,7 @@
  *
  * 架构定位：
  *   本模块是"SD 卡事件源"，把海思 SDK storagemng 组件的设备生命周期事件
- *   （经 eventhub_shim 直入自有事件总线的 0x14 域 SDK 事件）翻译为 ThumbCam
+ *   （统一由 eventhub_app_init 注册进自有事件总线的 0x14 域 SDK 事件）翻译为 ThumbCam
  *   业务事件（0x04 STORAGE 域），HSM/UI 只消费 EVENTHUB_EV_SD_* 语义，
  *   不感知 SDK 事件体系：
  *     - MOUNTED          → EVENTHUB_EV_SD_INSERT（卡可用）

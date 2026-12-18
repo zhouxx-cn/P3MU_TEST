@@ -39,7 +39,6 @@
 #include "filemng_ctrl.h"
 #include "storage_ctrl.h"    /* STORAGE_CTRL_MNT_PATH：挂载点单一事实源 */
 #include "ss_filemng_dtcf.h" /* SDK：SS_FILEMNG_* / OT_FILEMNG_DtcfCfg */
-#include "ss_recordmng.h"    /* SDK：OT_EVENT_RECMNG_FILE_END（订阅 recordmng 文件事件） */
 #include "ss_storagemng.h"   /* SDK：SS_STORAGEMNG_GetFsInfo */
 #include "eventhub.h"
 #include "eventhub_events.h"
@@ -270,8 +269,8 @@ static int filemng_bridge_handler(const eventhub_event_t *event, void *user_data
 
     /* 录像文件落盘完成：登记进 DTCF 索引（payload = 完整路径）。
      * ENOTMAIN=非主文件（子码流名）、EEXIST=已登记，均为良性 */
-    case OT_EVENT_RECMNG_FILE_END:
-    case OT_EVENT_RECMNG_MANUAL_SPLIT_FILE_END: {
+    case EVENTHUB_EV_RECMNG_FILE_END:
+    case EVENTHUB_EV_RECMNG_MANUAL_SPLIT_FILE_END: {
         const td_char *filePath = (const td_char *)event->payload; /* hub payload 为 uint8_t[] */
         td_s32 ret = SS_FILEMNG_AddFile(filePath);
         if (ret == OT_FILEMNG_ENOTMAIN || ret == OT_FILEMNG_EEXIST)
@@ -291,28 +290,28 @@ static int filemng_bridge_handler(const eventhub_event_t *event, void *user_data
 
     /* SDK filemng 自身事件：阶段 3 仅日志留痕（spacemonitor 的满/恢复、
      * 修复三态、扫描结果），业务事件翻译（SD_FULL 等）留阶段 4 */
-    case OT_EVENT_FILEMNG_SCAN_COMPLETED:
+    case EVENTHUB_EV_FILEMNG_SCAN_COMPLETED:
         FM_LOG_I("scan completed");
         break;
-    case OT_EVENT_FILEMNG_SCAN_FAIL:
+    case EVENTHUB_EV_FILEMNG_SCAN_FAIL:
         FM_LOG_E("scan failed");
         break;
-    case OT_EVENT_FILEMNG_SPACE_FULL:
+    case EVENTHUB_EV_FILEMNG_SPACE_FULL:
         FM_LOG_W("space full (loop cover active / rec may fail soon)");
         break;
-    case OT_EVENT_FILEMNG_SPACE_ENOUGH:
+    case EVENTHUB_EV_FILEMNG_SPACE_ENOUGH:
         FM_LOG_I("space enough again");
         break;
-    case OT_EVENT_FILEMNG_REPAIR_BEGIN:
+    case EVENTHUB_EV_FILEMNG_REPAIR_BEGIN:
         FM_LOG_I("repair begin");
         break;
-    case OT_EVENT_FILEMNG_REPAIR_END:
+    case EVENTHUB_EV_FILEMNG_REPAIR_END:
         FM_LOG_I("repair end");
         break;
-    case OT_EVENT_FILEMNG_REPAIR_FAILED:
+    case EVENTHUB_EV_FILEMNG_REPAIR_FAILED:
         FM_LOG_E("repair failed: %s", event->payload);
         break;
-    case OT_EVENT_FILEMNG_UNIDENTIFICATION:
+    case EVENTHUB_EV_FILEMNG_UNIDENTIFICATION:
         FM_LOG_W("unidentified files detected");
         break;
 
@@ -330,16 +329,16 @@ int filemng_ctrl_init(void)
     static const eventhub_event_id_t sub_events[] = {
         EVENTHUB_EV_SD_INSERT,
         EVENTHUB_EV_SD_REMOVE,
-        OT_EVENT_RECMNG_FILE_END,
-        OT_EVENT_RECMNG_MANUAL_SPLIT_FILE_END,
-        OT_EVENT_FILEMNG_SCAN_COMPLETED,
-        OT_EVENT_FILEMNG_SCAN_FAIL,
-        OT_EVENT_FILEMNG_SPACE_FULL,
-        OT_EVENT_FILEMNG_SPACE_ENOUGH,
-        OT_EVENT_FILEMNG_REPAIR_BEGIN,
-        OT_EVENT_FILEMNG_REPAIR_END,
-        OT_EVENT_FILEMNG_REPAIR_FAILED,
-        OT_EVENT_FILEMNG_UNIDENTIFICATION,
+        EVENTHUB_EV_RECMNG_FILE_END,
+        EVENTHUB_EV_RECMNG_MANUAL_SPLIT_FILE_END,
+        EVENTHUB_EV_FILEMNG_SCAN_COMPLETED,
+        EVENTHUB_EV_FILEMNG_SCAN_FAIL,
+        EVENTHUB_EV_FILEMNG_SPACE_FULL,
+        EVENTHUB_EV_FILEMNG_SPACE_ENOUGH,
+        EVENTHUB_EV_FILEMNG_REPAIR_BEGIN,
+        EVENTHUB_EV_FILEMNG_REPAIR_END,
+        EVENTHUB_EV_FILEMNG_REPAIR_FAILED,
+        EVENTHUB_EV_FILEMNG_UNIDENTIFICATION,
     };
     int ret;
     size_t i;
@@ -350,7 +349,8 @@ int filemng_ctrl_init(void)
         return 0;
     }
 
-    /* 1. 注册 SDK filemng 事件（0x14 域，经 eventhub_shim 落自有 hub） */
+    /* 1. SDK 事件已由 eventhub_app_init 统一注册（g_event_table），此处调用
+     * SS_FILEMNG_RegisterEvent() 仅作兼容占位（函数体为空壳） */
     ret = SS_FILEMNG_RegisterEvent();
     if (ret != TD_SUCCESS)
     {

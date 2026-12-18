@@ -8,7 +8,8 @@
  *   EVENTHUB_EV_SD_*；若未来 SDK 事件语义变化，只改本文件的映射表。
  *
  * 初始化时序（见 storage_ctrl.h 架构定位）：
- *   RegisterEvent（9 个 SDK 事件注册进自有 hub，经 eventhub_shim）
+ *   SS_STORAGEMNG_RegisterEvent（SDK 事件已由 eventhub_app_init 统一注册，此处
+ *   仅作兼容占位）
  *   → Create（内部起 mw_devmonitor 检测线程 + devfsm 状态机 + 挂载）
  *   → 事件桥订阅者（异步投递，回调内翻译发布，不阻塞 SDK 检测线程）。
  *
@@ -26,7 +27,7 @@
 #include <string.h>
 
 #include "storage_ctrl.h"
-#include "ss_storagemng.h" /* SDK：SS_STORAGEMNG_* / OT_EVENT_STORAGEMNG_* */
+#include "ss_storagemng.h" /* SDK：SS_STORAGEMNG_* */
 
 #include "eventhub.h"
 #include "eventhub_events.h"
@@ -50,7 +51,7 @@ static eventhub_subscriber_t s_bridge_sub; /* SDK→业务事件桥订阅者 */
 
 /**
  * @brief  SDK storagemng 事件 → ThumbCam 业务事件翻译
- * @param[in] event     自有 hub 事件（0x14 域，经 eventhub_shim 进入）
+ * @param[in] event     自有 hub 事件（0x14 域 SDK 事件，已统一注册进自有 hub）
  * @param[in] user_data 未使用
  * @return 0 始终 0（翻译失败仅记日志，不向 SDK 反馈）
  * @note   异步投递（hub 派发线程）：回调内只做字段搬运与 publish，
@@ -72,7 +73,7 @@ static int storage_bridge_handler(const eventhub_event_t *event, void *user_data
     switch (event->event_id)
     {
     /* 卡可用：挂载完成 */
-    case OT_EVENT_STORAGEMNG_MOUNTED:
+    case EVENTHUB_EV_STORAGEMNG_MOUNTED:
         (void)eventhub_event_init(&ev, EVENTHUB_EV_SD_INSERT);
         ev.arg1 = 0;
         ret = eventhub_publish(&ev);
@@ -87,7 +88,7 @@ static int storage_bridge_handler(const eventhub_event_t *event, void *user_data
         break;
 
     /* 卡拔出：HSM 经 hsm_event.c 桥接停录像/拍照 */
-    case OT_EVENT_STORAGEMNG_DEV_UNPLUGED:
+    case EVENTHUB_EV_STORAGEMNG_DEV_UNPLUGED:
         (void)eventhub_event_init(&ev, EVENTHUB_EV_SD_REMOVE);
         ev.arg1 = 0;
         ret = eventhub_publish(&ev);
@@ -102,11 +103,11 @@ static int storage_bridge_handler(const eventhub_event_t *event, void *user_data
         break;
 
     /* 错误类：arg1 = SDK 错误码（storagemng 发布时填入 errCode） */
-    case OT_EVENT_STORAGEMNG_DEV_ERROR:
-    case OT_EVENT_STORAGEMNG_DEV_CONNECT_FAILED:
-    case OT_EVENT_STORAGEMNG_FS_CHECK_FAILED:
-    case OT_EVENT_STORAGEMNG_FS_EXCEPTION:
-    case OT_EVENT_STORAGEMNG_MOUNT_FAILED:
+    case EVENTHUB_EV_STORAGEMNG_DEV_ERROR:
+    case EVENTHUB_EV_STORAGEMNG_DEV_CONNECT_FAILED:
+    case EVENTHUB_EV_STORAGEMNG_FS_CHECK_FAILED:
+    case EVENTHUB_EV_STORAGEMNG_FS_EXCEPTION:
+    case EVENTHUB_EV_STORAGEMNG_MOUNT_FAILED:
         (void)eventhub_event_init(&ev, EVENTHUB_EV_SD_ERROR);
         ev.arg1 = event->arg1;
         ret = eventhub_publish(&ev);
@@ -121,8 +122,8 @@ static int storage_bridge_handler(const eventhub_event_t *event, void *user_data
         break;
 
     /* 状态过渡（连接中/文件系统检查中）：仅日志，不产生业务事件 */
-    case OT_EVENT_STORAGEMNG_DEV_CONNECTING:
-    case OT_EVENT_STORAGEMNG_FS_CHECKING:
+    case EVENTHUB_EV_STORAGEMNG_DEV_CONNECTING:
+    case EVENTHUB_EV_STORAGEMNG_FS_CHECKING:
         ST_LOG_I("sd transition id=0x%08X path=%s", event->event_id, event->payload);
         break;
 
@@ -165,9 +166,9 @@ static int storage_ctrl_format_mode(int mode)
 int storage_ctrl_init(void)
 {
     static const eventhub_event_id_t bridge_events[] = {
-        OT_EVENT_STORAGEMNG_DEV_UNPLUGED,       OT_EVENT_STORAGEMNG_DEV_CONNECTING, OT_EVENT_STORAGEMNG_DEV_ERROR,
-        OT_EVENT_STORAGEMNG_DEV_CONNECT_FAILED, OT_EVENT_STORAGEMNG_FS_CHECKING,    OT_EVENT_STORAGEMNG_FS_CHECK_FAILED,
-        OT_EVENT_STORAGEMNG_FS_EXCEPTION,       OT_EVENT_STORAGEMNG_MOUNTED,        OT_EVENT_STORAGEMNG_MOUNT_FAILED,
+        EVENTHUB_EV_STORAGEMNG_DEV_UNPLUGED,       EVENTHUB_EV_STORAGEMNG_DEV_CONNECTING, EVENTHUB_EV_STORAGEMNG_DEV_ERROR,
+        EVENTHUB_EV_STORAGEMNG_DEV_CONNECT_FAILED, EVENTHUB_EV_STORAGEMNG_FS_CHECKING,    EVENTHUB_EV_STORAGEMNG_FS_CHECK_FAILED,
+        EVENTHUB_EV_STORAGEMNG_FS_EXCEPTION,       EVENTHUB_EV_STORAGEMNG_MOUNTED,        EVENTHUB_EV_STORAGEMNG_MOUNT_FAILED,
     };
     OT_STORAGEMNG_Cfg cfg;
     OT_STORAGEMNG_Callback cb;
@@ -180,7 +181,8 @@ int storage_ctrl_init(void)
         return -1;
     }
 
-    /* 1. 注册 SDK 事件（0x14 域 9 个 ID 进自有 hub，经 eventhub_shim 透传） */
+    /* 1. SDK 事件已由 eventhub_app_init 统一注册（g_event_table），此处调用
+     * SS_STORAGEMNG_RegisterEvent() 仅作兼容占位（函数体为空壳） */
     ret = SS_STORAGEMNG_RegisterEvent();
     if (ret != 0)
     {

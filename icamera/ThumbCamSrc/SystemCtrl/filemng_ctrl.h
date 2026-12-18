@@ -11,11 +11,12 @@
  *   - 录像文件命名权收归 filemng：rec_ctrl 的 getFilenameCb 经本门面取
  *     DTCF 名（GenerateFileName），SD 未就绪时录像启动直接失败。
  *
- * 事件流（全部经自有 eventhub，SDK 事件由 eventhub_shim 透传）：
+ * 事件流（全部经自有 eventhub）：
  *   storage_ctrl --SD_INSERT/REMOVE--> 本门面工作线程（SetDiskState/Repair，
  *   耗时操作不占 hub 派发线程）
- *   recordmng --OT_EVENT_RECMNG_FILE_END--> 本门面 hub 回调（AddFile 登记）
- *   filemng --OT_EVENT_FILEMNG_SPACE_FULL/...--> 日志留痕（业务消费留阶段 4）
+ *   recordmng --EVENTHUB_EV_RECMNG_FILE_END--> 本门面 hub 回调（AddFile 登记）
+ *   filemng --EVENTHUB_EV_FILEMNG_SPACE_FULL/...--> 日志留痕（业务消费留阶段 4）
+ *   SDK 事件已由 eventhub_app_init 统一注册，模块层 RegisterEvent() 仅作兼容占位
  */
 
 #ifndef __FILEMNG_CTRL_H__

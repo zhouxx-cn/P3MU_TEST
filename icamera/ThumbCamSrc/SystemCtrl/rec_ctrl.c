@@ -245,8 +245,8 @@ int rec_ctrl_init(void)
         return -1;
     }
 
-    /* SDK 事件（FILE_BEGIN/END/TASK_START/...）经 eventhub_shim 落自有 hub，
-     * 阶段 2 仅注册保证事件不丢；阶段 4 HSM 按需订阅 */
+    /* SDK 事件（FILE_BEGIN/END/TASK_START/...）已由 eventhub_app_init 统一注册进自有 hub；
+     * 阶段 2 此处仅作兼容占位；阶段 4 HSM 按需订阅 */
     ret = SS_RECMNG_RegisterEvent();
     if (ret != TD_SUCCESS)
     {

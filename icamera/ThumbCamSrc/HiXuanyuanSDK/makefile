@@ -13,7 +13,8 @@
 #  ndk/            海思 NDK mapi 头最小闭包（仅保留工程实际引用链上的声明）
 #  stub/           替身头（ss_mpi_* / ot_mapi_disp_arch：recordmng 被动 include 链
 #                  引用、无调用，防未定义符号；与 baseline 头同名时以本目录优先）
-# 事件接入：SDK 组件的 SS_EVTHUB_* 由 ../eventhub/eventhub_shim.c 提供实现，不链 SDK libeventhub.a
+# 事件接入：SDK 组件事件直接注册进 ThumbCam 自有 eventhub（eventhub_events.h/eventhub_app_init）；
+# 删除 eventhub/eventhub_shim.c 与 middleware/eventhub/ss_eventhub.h，不链 SDK libeventhub.a
 
 # ---- DCF/DTCF 二选一（SDK Kconfig choice 语义，头文件随 DTCF 配置）----
 #  EXCLUDE_SRCS 必须在 include common.mak 之前定义：common.mak 的

@@ -10,7 +10,8 @@
 #include <unistd.h>
 #include <pthread.h>
 #include <sys/stat.h>
-#include "ss_eventhub.h"
+#include "eventhub.h"
+#include "eventhub_events.h"
 #include "ss_appcomm_util.h"
 #include "filemng_repairer.h"
 #include "filemng_spacemonitor.h"
@@ -51,17 +52,17 @@ static td_void FILEMNG_ScanEvent(OT_DCF_WRAPPER_INDEX idx, OT_DCF_WRAPPER_SCAN_S
         g_ctx.diskState = FILEMNG_DISK_STATE_SCAN_COMPLETED;
         OT_MUTEX_UNLOCK(g_ctx.mutex);
         MLOGI("The whole directory scan done\n");
-        OT_EVENT_S event;
-        event.EventID = OT_EVENT_FILEMNG_SCAN_COMPLETED;
-        SS_EVTHUB_Publish(&event);
+        eventhub_event_t event;
+        eventhub_event_init(&event, EVENTHUB_EV_FILEMNG_SCAN_COMPLETED);
+        eventhub_publish(&event);
     } else {
         /* this signal corresponds to the wait in function SS_FILEMNG_SetDiskState. */
         OT_MUTEX_LOCK(g_ctx.mutex);
         OT_COND_SIGNAL(g_ctx.cond);
         OT_MUTEX_UNLOCK(g_ctx.mutex);
-        OT_EVENT_S event;
-        event.EventID = OT_EVENT_FILEMNG_SCAN_FAIL;
-        SS_EVTHUB_Publish(&event);
+        eventhub_event_t event;
+        eventhub_event_init(&event, EVENTHUB_EV_FILEMNG_SCAN_FAIL);
+        eventhub_publish(&event);
         MLOGE("Scan failed:[0x%08X]\n", scanErrCode);
     }
     return;
@@ -345,23 +346,9 @@ static td_s32 FILEMNG_SrchFileObjsBwd(const td_char *objFileName, td_u32 fileObj
 /* -------------------------external function interface------------------------- */
 td_s32 SS_FILEMNG_RegisterEvent(td_void)
 {
-    td_s32 ret;
-    ret = SS_EVTHUB_Register(OT_EVENT_FILEMNG_SCAN_COMPLETED);
-    OT_APPCOMM_RETURN_IF_FAIL(ret, OT_FILEMNG_EINTER);
-    ret = SS_EVTHUB_Register(OT_EVENT_FILEMNG_SCAN_FAIL);
-    OT_APPCOMM_RETURN_IF_FAIL(ret, OT_FILEMNG_EINTER);
-    ret = SS_EVTHUB_Register(OT_EVENT_FILEMNG_REPAIR_BEGIN);
-    OT_APPCOMM_RETURN_IF_FAIL(ret, OT_FILEMNG_EINTER);
-    ret = SS_EVTHUB_Register(OT_EVENT_FILEMNG_REPAIR_END);
-    OT_APPCOMM_RETURN_IF_FAIL(ret, OT_FILEMNG_EINTER);
-    ret = SS_EVTHUB_Register(OT_EVENT_FILEMNG_REPAIR_FAILED);
-    OT_APPCOMM_RETURN_IF_FAIL(ret, OT_FILEMNG_EINTER);
-    ret = SS_EVTHUB_Register(OT_EVENT_FILEMNG_SPACE_FULL);
-    OT_APPCOMM_RETURN_IF_FAIL(ret, OT_FILEMNG_EINTER);
-    ret = SS_EVTHUB_Register(OT_EVENT_FILEMNG_SPACE_ENOUGH);
-    OT_APPCOMM_RETURN_IF_FAIL(ret, OT_FILEMNG_EINTER);
-    ret = SS_EVTHUB_Register(OT_EVENT_FILEMNG_UNIDENTIFICATION);
-    OT_APPCOMM_RETURN_IF_FAIL(ret, OT_FILEMNG_EINTER);
+    /* 事件已由 eventhub_app_init 统一注册（见 eventhub_app.c g_event_table），
+     * 本函数保留仅为兼容调用方，不再执行事件注册。 */
+    (void)0;
     return TD_SUCCESS;
 }
 

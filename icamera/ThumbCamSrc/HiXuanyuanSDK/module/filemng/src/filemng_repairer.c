@@ -12,7 +12,8 @@
 #include <errno.h>
 #include <sys/stat.h>
 #include "ss_mp4_format.h"
-#include "ss_eventhub.h"
+#include "eventhub.h"
+#include "eventhub_events.h"
 #include "ss_appcomm_util.h"
 
 
@@ -228,7 +229,8 @@ td_s32 FILEMNG_REPAIRER_Repair(td_void)
 #ifdef CONFIG_RECORDMNG_MP4
     td_char filePath[OT_APPCOMM_MAX_PATH_LEN] = {0};
     td_bool repairFlag = TD_FALSE;
-    OT_EVENT_S event = {0};
+    eventhub_event_t event;
+    eventhub_event_init(&event, EVENTHUB_EV_FILEMNG_REPAIR_BEGIN);
     td_u32 repairFileListCnt = 0;
     OT_APPCOMM_RETURN_IF_PTR_NULL(g_opts.getRepairFileCnt, OT_FILEMNG_EINTER);
     OT_APPCOMM_RETURN_IF_PTR_NULL(g_opts.getRepairFileName, OT_FILEMNG_EINTER);
@@ -249,15 +251,16 @@ td_s32 FILEMNG_REPAIRER_Repair(td_void)
         } else {
             MLOGD("%s needs to be repaired.\n", filePath);
             if (repairFlag == TD_FALSE) {
-                event.EventID = OT_EVENT_FILEMNG_REPAIR_BEGIN;
-                SS_EVTHUB_Publish(&event);
+                event.event_id = EVENTHUB_EV_FILEMNG_REPAIR_BEGIN;
+                eventhub_publish(&event);
                 repairFlag = TD_TRUE;
             }
             ret = SS_MP4_RepairFile(filePath, g_isParseExtraMdat);
             if (ret != TD_SUCCESS) {
-                event.EventID = OT_EVENT_FILEMNG_REPAIR_FAILED;
-                snprintf_truncated_s(event.aszPayload, EVENT_PAYLOAD_LEN, "%s", filePath);
-                SS_EVTHUB_Publish(&event);
+                event.event_id = EVENTHUB_EV_FILEMNG_REPAIR_FAILED;
+                snprintf_truncated_s((char *)event.payload, EVENTHUB_PAYLOAD_MAX, "%s", filePath);
+                event.payload_len = (uint32_t)strnlen((char *)event.payload, EVENTHUB_PAYLOAD_MAX);
+                eventhub_publish(&event);
                 continue;
             }
             MLOGI("%s has been repaired successfully.\n", filePath);
@@ -265,8 +268,8 @@ td_s32 FILEMNG_REPAIRER_Repair(td_void)
     }
     if (repairFlag) {
         sync();
-        event.EventID = OT_EVENT_FILEMNG_REPAIR_END;
-        SS_EVTHUB_Publish(&event);
+        event.event_id = EVENTHUB_EV_FILEMNG_REPAIR_END;
+        eventhub_publish(&event);
     }
 #endif
     return TD_SUCCESS;

@@ -1,12 +1,60 @@
 # ThumbCamSrc 录像模块移植 HiXuanyuan SDK 适配方案（L2 定案）
 
-> 状态：实施中（阶段 0/1/2 代码完成、全量构建链接通过；未完成：阶段 2 真机验证（recstart/recstop 产出首个 MP4）、filemng 接入、HSM/UI 接入）
+> 状态：实施中（阶段 0/1/2/3 代码完成、全量构建链接通过；未完成：阶段 2/3 真机验证（recstart 产出 DTCF 命名 MP4 + filemng 索引/断电修复）、HSM/UI 接入）
 > 范围：recordmng（源码移植 + 脱 mapi）、recorder\_pro、fileformat(mp4)、filemng、storagemng、dcf/dtcf、exfattool、fstool
 > 依据版本：HiXuanyuanV100R003C00SPC010，ThumbCamSrc baseline P3MU V1.4.0（Hi3516CV610\_SDK\_V1.0.2.0）
 
 ***
 
-## 0. 实施进度（2026-12-17 更新：阶段 2 代码完成）
+## 0. 实施进度（2026-12-17 更新：阶段 3 代码完成）
+
+> 阶段 3（filemng + dcf/dtcf 文件索引）关键定案与改动清单：
+>
+> - **filemng 门面**（SystemCtrl/filemng_ctrl.c/.h 新增）：SDK 三组件
+>   storagemng（卡）/filemng（索引）/recordmng（录像）互不引用，由本门面缝合——
+>   订阅 EVENTHUB_EV_SD_INSERT/REMOVE → 工作线程 PRT_TID_NAME("filemng_work")
+>   串行执行 `GetFsInfo(算水位) → SS_FILEMNG_Init → SetDiskState(TRUE) →
+>   CheckDiskSpace → SS_FILEMNG_Repair(断电修复,内部调 SS_MP4_RepairFile)`；
+>   SD_REMOVE → SetDiskState(FALSE)。耗时编排放工作线程，hub 派发线程只做
+>   非阻塞转发。RShell `filemng_ls`(列 DTCF 索引)/`filemng_repair`(手动修复)。
+> - **命名权收归 filemng**：rec_ctrl getFilenameCb 由"日期命名 + mkdir -p"
+>   改为 `filemng_ctrl_gen_rec_name → SS_FILEMNG_GenerateFileName(MP4,
+>   DTCF_DIR_NORM_FRONT)`；落卡路径 <mnt>/norm/（demo CV610 同款 dirNames）。
+>   SD 未就绪时 recstart 直接失败（不回退旧命名）。同名调用即完成断电修复
+>   登记（.LastFileName 清单）+ 循环覆盖计数 recordingCnt++（AddFile/删除配对）。
+> - **文件登记链**：订阅 OT_EVENT_RECMNG_FILE_END / MANUAL_SPLIT_FILE_END
+>   （payload=完整路径）→ hub 异步回调 `SS_FILEMNG_AddFile`（ENOTMAIN/EEXIST
+>   视为良性，demo 同款判定）；filemng 自身 8 个 OT_EVENT_FILEMNG_* 事件
+>   （扫描/空间满/修复三态）订阅后日志留痕，业务事件翻译（SD_FULL→UI）留阶段 4。
+> - **断电修复闭环**：rec_ctrl mp4Cfg.repairUnit 由 0 改 10MB（合法下限，
+>   范围 [10M,500M]，4Mbps 约 20s 产出一份修复索引，写放大可接受）；
+>   filemng repairCfg.enable=TRUE + isParseExtraMdat=TRUE（解析 mdat 尾部
+>   残留帧提升修复率），topDirName=.thumbcam。Repair 覆盖面受 .LastFileName
+>   上限 4 条约束（SDK 机制，仅保护最近 4 个文件）。
+> - **循环覆盖配置**：warning 5% / guaranteed 8%（占卡容量，Init 时换算 MB），
+>   满足 filemng spacemonitor 启用覆盖的条件（guaranteed >= warning 且 > 0），
+>   覆盖动作要求 recordingCnt > 0（录像中）；sharePercent=0 / preAlloc=0。
+> - **EXCLUDE_SRCS 失效 bug 修复（重要）**：common.mak 的
+>   `SOURCES := $(filter-out $(EXCLUDE_SRCS),...)` 为**立即赋值**，模块在
+>   include common.mak 之后再定义 EXCLUDE_SRCS 无效——此前
+>   HiXuanyuanSDK/makefile 恰好写反（include 在 L17、EXCLUDE 在 L31），
+>   导致 ss_filemng_dcf.o 与 ss_filemng_dtcf.o 同入一库（阶段 2 未爆雷是因
+>   业务未引用 SS_FILEMNG_*，链接器未同时拉两个成员；阶段 3 引用后链接期
+>   multiple definition 暴露）。已将 EXCLUDE_SRCS 前移至 include 之前并在
+>   common.mak/makefile 双侧留注释；ar r 不删归档多余成员，旧库已删除重编，
+>   ar t 确认 dcf 对象归零。
+> - **挂载点单一事实源**：STORAGE_CTRL_DEV_PATH/MNT_PATH 从 storage_ctrl.c
+>   上移到 storage_ctrl.h，filemng_ctrl 直接引用（此前 rec_ctrl 注释预告的
+>   统一动作）。修复登记依赖挂载点与 repairCfg.rootPath 一致，本改动消除
+>   三处字面量漂移风险。
+> - 资源开销：新增 1 线程 filemng_work（默认栈，事件串行处理）；filemng
+>   内部 spacemonitor 线程（FILEMNG_SPACEMONITOR_SpaceCheckThread，Init 时
+>   自动创建）；无新增大 buffer。验证：make release + install 通过，
+>   Link xrscam successful，edvr.map 零 undefined，ar t 无 filemng_dcf。
+>   待真机：recstart 产出 <mnt>/norm/xxx.MP4 + filemng_ls 可见、
+>   录制中断电重启后自动修复、写满卡循环覆盖删除最旧文件。
+
+## 0.0 实施进度（2026-12-17 更新：阶段 2 代码完成）
 
 > 阶段 2 关键定案与改动清单：
 >
@@ -45,7 +93,9 @@
 | 1 eventhub        | ✅ 完成  | `eventhub/eventhub_shim.c`（SS\_EVTHUB\_\*→自有 hub，ID 0x1000xxxx 值域透传不冲突）+ `EVENTHUB_MAX_EVENTS` 64→128；全量构建通过                                                                                  |
 | 1 SDK 落地          | ✅ 完成  | 新模块 `ThumbCamSrc/HiXuanyuanSDK/`（源码随编 + 预编译库 + sdk\_compat 头镜像），xrscam 全量链接通过，librecorder\_pro/libmp4 成员进 edvr.map                                                                            |
 | 1 storagemng 业务接入 | ✅ 完成  | `SystemCtrl/storage_ctrl.c`：SD 检测/挂载（SDK 自动）+ 事件桥（SDK 0x14 域 9 事件 → EVENTHUB\_EV\_SD\_INSERT/REMOVE/ERROR）+ RShell `sdformat` 命令；`__HI3516CV610__` 宏补位使探测走 /proc/mmc 分支；MODS 补挂 HiXuanyuanSDK |
-| 2-5               | ⬜ 未开始 | 见下文阶段定义                                                                                                                                                                                       |
+| 2 recordmng 对接    | ✅ 代码完成 | rec_ctrl + recordmng_source 脱 mapi + CircleQueue 取流；构建链接通过；**真机验证通过（recstart/recstop 产出 MP4）**；详见 0.0 节                                                                                   |
+| 3 filemng 接入      | ✅ 代码完成 | filemng_ctrl 门面 + DTCF 命名 + FILE_END 登记 + 断电修复 + 循环覆盖；EXCLUDE_SRCS 失效 bug 修复；构建链接通过；**待真机验证**；详见 0 节                                                                              |
+| 4-5               | ⬜ 未开始 | 阶段 4 HSM/UI 业务接入、阶段 5 测试验收，见下文阶段定义                                                                                                                                                           |
 
 阶段 1 补充实测（2026-12-16 第二批）：
 
@@ -257,7 +307,7 @@ NDK mapi/mediaserver、media 组件、photomng（抓拍走现有 XrsSdk snapshot
 4. Kconfig/条件编译：`CONFIG_RECORDMNG_MP4=y`、`CONFIG_RECORDMNG_TS=n`、异步停止按需。
 5. SDK 源码改动控制在：recordmng 目录内数据源重写 + Makefile 头文件路径调整，其余文件零改动。
 
-### 阶段 3：filemng + dcf/dtcf（文件索引）
+### 阶段 3：filemng + dcf/dtcf（文件索引）【✅ 代码完成，见 0 节实施记录；待真机验证】
 
 1. filemng 源码移植（含 repairer/spacemonitor/marker 子单元），链 dcf/dtcf。
 2. `SS_FILEMNG_SetDiskState → GenerateFileName → AddFile` 串起来：录像文件由 filemng 命名与登记，循环删除走 `SS_FILEMNG_DelGrps*`。

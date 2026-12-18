@@ -17,7 +17,8 @@
 #ifdef __LITEOS__
 #include <fs/fs.h>
 #endif
-#include "ss_eventhub.h"
+#include "eventhub.h"
+#include "eventhub_events.h"
 #include "ss_appcomm_util.h"
 #include "filemng_repairer.h"
 #include "filemng_spacemonitor.h"
@@ -378,10 +379,9 @@ static td_s32 FILEMNG_GetPhotoCntByDir(OT_DTCF_DIR_E dir, td_u32 *count)
         /* create prealloc photo files */
         ret = FILEMNG_CreatePhotoPreallocFiles(dir, *count);
         if (ret == OT_FILEMNG_EUNIDENTIFICATION) {
-            OT_EVENT_S event = {
-                .EventID = OT_EVENT_FILEMNG_UNIDENTIFICATION
-            };
-            SS_EVTHUB_Publish(&event);
+            eventhub_event_t event;
+            eventhub_event_init(&event, EVENTHUB_EV_FILEMNG_UNIDENTIFICATION);
+            eventhub_publish(&event);
         }
     }
     return ret;
@@ -903,9 +903,9 @@ static td_s32 FILEMNG_DtcfCover(td_u32 fullFlag)
     }
     FILEMNG_DebugInfo();
     if (g_ctx.totalObjCnt == 0) {
-        OT_EVENT_S event;
-        event.EventID = OT_EVENT_FILEMNG_UNIDENTIFICATION;
-        SS_EVTHUB_Publish(&event);
+        eventhub_event_t event;
+        eventhub_event_init(&event, EVENTHUB_EV_FILEMNG_UNIDENTIFICATION);
+        eventhub_publish(&event);
         goto END;
     }
     if ((SPACEMONITOR_MASK_EMRFULL & fullFlag) == SPACEMONITOR_MASK_EMRFULL) {
@@ -1157,23 +1157,6 @@ static td_s32 FILEMNG_RemoveFile(const td_char *filePath)
 /* -------------------------external function interface------------------------- */
 td_s32 SS_FILEMNG_RegisterEvent(td_void)
 {
-    td_s32 ret;
-    ret = SS_EVTHUB_Register(OT_EVENT_FILEMNG_SCAN_COMPLETED);
-    OT_APPCOMM_RETURN_IF_FAIL(ret, OT_FILEMNG_EINTER);
-    ret = SS_EVTHUB_Register(OT_EVENT_FILEMNG_SCAN_FAIL);
-    OT_APPCOMM_RETURN_IF_FAIL(ret, OT_FILEMNG_EINTER);
-    ret = SS_EVTHUB_Register(OT_EVENT_FILEMNG_SPACE_FULL);
-    OT_APPCOMM_RETURN_IF_FAIL(ret, OT_FILEMNG_EINTER);
-    ret = SS_EVTHUB_Register(OT_EVENT_FILEMNG_SPACE_ENOUGH);
-    OT_APPCOMM_RETURN_IF_FAIL(ret, OT_FILEMNG_EINTER);
-    ret = SS_EVTHUB_Register(OT_EVENT_FILEMNG_REPAIR_BEGIN);
-    OT_APPCOMM_RETURN_IF_FAIL(ret, OT_FILEMNG_EINTER);
-    ret = SS_EVTHUB_Register(OT_EVENT_FILEMNG_REPAIR_END);
-    OT_APPCOMM_RETURN_IF_FAIL(ret, OT_FILEMNG_EINTER);
-    ret = SS_EVTHUB_Register(OT_EVENT_FILEMNG_REPAIR_FAILED);
-    OT_APPCOMM_RETURN_IF_FAIL(ret, OT_FILEMNG_EINTER);
-    ret = SS_EVTHUB_Register(OT_EVENT_FILEMNG_UNIDENTIFICATION);
-    OT_APPCOMM_RETURN_IF_FAIL(ret, OT_FILEMNG_EINTER);
     return TD_SUCCESS;
 }
 
@@ -1268,10 +1251,10 @@ td_s32 SS_FILEMNG_SetDiskState(td_bool available)
             }
             sync();
             OT_MUTEX_UNLOCK(g_ctx.mutex);
-            OT_EVENT_S event;
-            event.EventID =
-                (OT_EVENT_ID)((ret == TD_SUCCESS) ? OT_EVENT_FILEMNG_SCAN_COMPLETED : OT_EVENT_FILEMNG_SCAN_FAIL);
-            SS_EVTHUB_Publish(&event);
+            eventhub_event_t event;
+            eventhub_event_init(&event,
+                (ret == TD_SUCCESS) ? EVENTHUB_EV_FILEMNG_SCAN_COMPLETED : EVENTHUB_EV_FILEMNG_SCAN_FAIL);
+            eventhub_publish(&event);
             return ret;
         } else {
             FILEMNG_Disable();

@@ -10,7 +10,8 @@
 #include <semaphore.h>
 #include <time.h>
 #include <sys/prctl.h>
-#include "ss_eventhub.h"
+#include "eventhub.h"
+#include "eventhub_events.h"
 #ifdef CONFIG_FILEMNG_DTCF
 #include "ss_filemng_dtcf.h"
 #endif
@@ -104,7 +105,7 @@ static td_void FILEMNG_SPACEMONITOR_CheckTotal(td_u32 availableSize)
     }
 }
 
-static td_bool FILEMNG_SPACEMONITOR_IsNeedCover(OT_EVENT_S *event)
+static td_bool FILEMNG_SPACEMONITOR_IsNeedCover(eventhub_event_t *event)
 {
     OT_STORAGE_FS_INFO_S fsInfo;
     if (SS_STORAGEMNG_GetFsInfo(g_context.config.mntPath, &fsInfo) != TD_SUCCESS) {
@@ -120,13 +121,13 @@ static td_bool FILEMNG_SPACEMONITOR_IsNeedCover(OT_EVENT_S *event)
             g_context.config.guaranteedStage > 0) {
             return TD_TRUE;
         } else {
-            event->EventID = OT_EVENT_FILEMNG_SPACE_FULL;
-            SS_EVTHUB_Publish(event);
+            event->event_id = EVENTHUB_EV_FILEMNG_SPACE_FULL;
+            eventhub_publish(event);
         }
     } else {
-        if (event->EventID != OT_EVENT_FILEMNG_SPACE_ENOUGH) {
-            event->EventID = OT_EVENT_FILEMNG_SPACE_ENOUGH;
-            SS_EVTHUB_Publish(event);
+        if (event->event_id != EVENTHUB_EV_FILEMNG_SPACE_ENOUGH) {
+            event->event_id = EVENTHUB_EV_FILEMNG_SPACE_ENOUGH;
+            eventhub_publish(event);
         }
     }
     return TD_FALSE;
@@ -135,9 +136,8 @@ static td_bool FILEMNG_SPACEMONITOR_IsNeedCover(OT_EVENT_S *event)
 static td_void *FILEMNG_SPACEMONITOR_SpaceCheckThread(td_void *data)
 {
     prctl(PR_SET_NAME, "SpaceMonitor", 0, 0, 0);
-    OT_EVENT_S event = {
-        .EventID = OT_EVENT_FILEMNG_BUTT
-    };
+    eventhub_event_t event;
+    eventhub_event_init(&event, EVENTHUB_EV_FILEMNG_SPACE_ENOUGH);
     td_u32 checkDelay = g_context.config.maxCheckDelay;
     while (1) {
         OT_MUTEX_LOCK(g_context.mutex);
@@ -282,7 +282,8 @@ td_s32 FILEMNG_SPACEMONITOR_CheckSpace(td_void)
 
 td_s32 FILEMNG_SPACEMONITOR_JudgeStage(td_u64 realUsedSize)
 {
-    OT_EVENT_S event;
+    eventhub_event_t event;
+    eventhub_event_init(&event, OT_EVENT_FILEMNG_BUTT);
     OT_STORAGE_FS_INFO_S fsInfo;
     OT_MUTEX_LOCK(g_context.mutex);
     if (g_context.config.warningStage == 0) {
@@ -298,15 +299,15 @@ td_s32 FILEMNG_SPACEMONITOR_JudgeStage(td_u64 realUsedSize)
     /* shift right 20 bit, Byte to MB */
     if ((fsInfo.u64AvailableSize >> 20U) <= g_context.config.warningStage) {
         ret = OT_FILEMNG_EFULL;
-        event.EventID = OT_EVENT_FILEMNG_SPACE_FULL;
-        SS_EVTHUB_Publish(&event);
+        event.event_id = EVENTHUB_EV_FILEMNG_SPACE_FULL;
+        eventhub_publish(&event);
         MLOGW("space is NOT enough!\n");
     }
     /* shift right 20 bit, Byte to MB */
     if ((fsInfo.u64UsedSize >> 20U) > (realUsedSize + g_context.config.warningStage)) {
-        event.EventID = OT_EVENT_FILEMNG_UNIDENTIFICATION;
+        event.event_id = EVENTHUB_EV_FILEMNG_UNIDENTIFICATION;
         ret = OT_FILEMNG_EUNIDENTIFICATION;
-        SS_EVTHUB_Publish(&event);
+        eventhub_publish(&event);
         /* shift right 20 bit, Byte to MB */
         MLOGW("Too many Unrecognized files!used:%llu,realused:%llu,warning:%u\n", (fsInfo.u64UsedSize >> 20U),
             realUsedSize, g_context.config.warningStage);

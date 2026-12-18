@@ -63,7 +63,7 @@ extern "C"
 #define EVENTHUB_ERR_INTERNAL (-10)      /* 内部错误（如线程创建失败） */
 
 /* ============================ 容量与限制 ============================ */
-/* 128：业务域（0x01~0x08）约 62 项 + SDK 组件域（0x10，经 eventhub_shim 注册）约 30 项，留余量 */
+/* 128：业务域（0x01~0x08）约 62 项 + SDK 组件域（0x14）约 30 项，留余量 */
 #define EVENTHUB_MAX_EVENTS (128)     /* 可注册事件总数 */
 #define EVENTHUB_MAX_SUBSCRIBERS (16) /* 可创建订阅者总数 */
 #define EVENTHUB_MAX_SUB_PER_SUB (32) /* 单个订阅者可订阅的事件数 */

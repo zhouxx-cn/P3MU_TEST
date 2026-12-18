@@ -10,7 +10,8 @@
 #include <unistd.h>
 #include <limits.h>
 #include "securec.h"
-#include "ss_eventhub.h"
+#include "eventhub.h"
+#include "eventhub_events.h"
 #include "ss_appcomm_util.h"
 #include "ss_exfat.h"
 
@@ -261,38 +262,38 @@ static OT_STORAGE_FSTOOL_ERR_E STORAGEMNG_ExfatFormat(const td_char *devPath, td
     return (OT_STORAGE_FSTOOL_ERR_E)SS_EXFAT_Format(devPath, &formatCfg);
 }
 
-static td_s32 STORAGEMNG_FillEventId(OT_STORAGE_STATE_E state, OT_EVENT_S *event)
+static td_s32 STORAGEMNG_FillEventId(OT_STORAGE_STATE_E state, eventhub_event_t *event)
 {
     switch (state) {
         case OT_STORAGE_STATE_DEV_UNPLUGGED:
-            event->EventID = OT_EVENT_STORAGEMNG_DEV_UNPLUGED;
+            event->event_id = EVENTHUB_EV_STORAGEMNG_DEV_UNPLUGED;
             break;
         case OT_STORAGE_STATE_DEV_CONNECTING:
-            event->EventID = OT_EVENT_STORAGEMNG_DEV_CONNECTING;
+            event->event_id = EVENTHUB_EV_STORAGEMNG_DEV_CONNECTING;
             break;
         case OT_STORAGE_STATE_DEV_ERROR:
-            event->EventID = OT_EVENT_STORAGEMNG_DEV_ERROR;
+            event->event_id = EVENTHUB_EV_STORAGEMNG_DEV_ERROR;
             break;
         case OT_STORAGE_STATE_FS_CHECKING:
-            event->EventID = OT_EVENT_STORAGEMNG_FS_CHECKING;
+            event->event_id = EVENTHUB_EV_STORAGEMNG_FS_CHECKING;
             break;
         case OT_STORAGE_STATE_FS_CHECK_FAILED:
-            event->EventID = OT_EVENT_STORAGEMNG_FS_CHECK_FAILED;
+            event->event_id = EVENTHUB_EV_STORAGEMNG_FS_CHECK_FAILED;
             break;
         case OT_STORAGE_STATE_FS_EXCEPTION:
-            event->EventID = OT_EVENT_STORAGEMNG_FS_EXCEPTION;
+            event->event_id = EVENTHUB_EV_STORAGEMNG_FS_EXCEPTION;
             break;
         case OT_STORAGE_STATE_MOUNTED:
-            event->EventID = OT_EVENT_STORAGEMNG_MOUNTED;
+            event->event_id = EVENTHUB_EV_STORAGEMNG_MOUNTED;
             break;
         case OT_STORAGE_STATE_MOUNT_FAILED:
-            event->EventID = OT_EVENT_STORAGEMNG_MOUNT_FAILED;
+            event->event_id = EVENTHUB_EV_STORAGEMNG_MOUNT_FAILED;
             break;
         case OT_STORAGE_STATE_IDLE:
             MLOGD("Idle State, ignore\n");
             return TD_FAILURE;
         case OT_STORAGE_STATE_DEV_CONNECT_FAILED:
-            event->EventID = OT_EVENT_STORAGEMNG_DEV_CONNECT_FAILED;
+            event->event_id = EVENTHUB_EV_STORAGEMNG_DEV_CONNECT_FAILED;
             break;
         default:
             MLOGW("Invalid State[%d]\n", state);
@@ -318,7 +319,8 @@ static td_void STORAGEMNG_OnStateChange(TD_MW_PTR storageObj, const td_char *par
         return;
     }
 
-    OT_EVENT_S event = {0};
+    eventhub_event_t event;
+    eventhub_event_init(&event, EVENTHUB_EV_STORAGEMNG_DEV_UNPLUGED);
     td_s32 ret = STORAGEMNG_FillEventId(state, &event);
     if (ret != TD_SUCCESS) {
         MLOGE("STORAGEMNG_FillEventId failed\n");
@@ -327,48 +329,25 @@ static td_void STORAGEMNG_OnStateChange(TD_MW_PTR storageObj, const td_char *par
 
     MLOGI("DevPath[%s] State[%d]\n", partitionPath, state);
     event.arg1 = errCode;
-    ret = snprintf_s(event.aszPayload, OT_APPCOMM_MAX_PATH_LEN, OT_APPCOMM_MAX_PATH_LEN - 1, "%s", partitionPath);
+    ret = snprintf_s((char *)event.payload, OT_APPCOMM_MAX_PATH_LEN, OT_APPCOMM_MAX_PATH_LEN - 1, "%s", partitionPath);
     if (ret < 0) {
         MLOGE("snprintf_s failed\n");
         return;
     }
+    event.payload_len = (uint32_t)ret;
 
-    ret = SS_EVTHUB_Publish(&event);
-    if (ret != TD_SUCCESS) {
-        MLOGE("SS_EVTHUB_Publish failed\n");
+    ret = eventhub_publish(&event);
+    if (ret != EVENTHUB_OK) {
+        MLOGE("eventhub_publish failed\n");
         return;
     }
 }
 
 td_s32 SS_STORAGEMNG_RegisterEvent(td_void)
 {
-    td_s32 ret = SS_EVTHUB_Register(OT_EVENT_STORAGEMNG_DEV_UNPLUGED);
-    OT_APPCOMM_RETURN_IF_FAIL(ret, OT_STORAGEMNG_EREGISTER_EVENT);
-
-    ret = SS_EVTHUB_Register(OT_EVENT_STORAGEMNG_DEV_CONNECTING);
-    OT_APPCOMM_RETURN_IF_FAIL(ret, OT_STORAGEMNG_EREGISTER_EVENT);
-
-    ret = SS_EVTHUB_Register(OT_EVENT_STORAGEMNG_DEV_ERROR);
-    OT_APPCOMM_RETURN_IF_FAIL(ret, OT_STORAGEMNG_EREGISTER_EVENT);
-
-    ret = SS_EVTHUB_Register(OT_EVENT_STORAGEMNG_FS_CHECKING);
-    OT_APPCOMM_RETURN_IF_FAIL(ret, OT_STORAGEMNG_EREGISTER_EVENT);
-
-    ret = SS_EVTHUB_Register(OT_EVENT_STORAGEMNG_FS_CHECK_FAILED);
-    OT_APPCOMM_RETURN_IF_FAIL(ret, OT_STORAGEMNG_EREGISTER_EVENT);
-
-    ret = SS_EVTHUB_Register(OT_EVENT_STORAGEMNG_FS_EXCEPTION);
-    OT_APPCOMM_RETURN_IF_FAIL(ret, OT_STORAGEMNG_EREGISTER_EVENT);
-
-    ret = SS_EVTHUB_Register(OT_EVENT_STORAGEMNG_MOUNTED);
-    OT_APPCOMM_RETURN_IF_FAIL(ret, OT_STORAGEMNG_EREGISTER_EVENT);
-
-    ret = SS_EVTHUB_Register(OT_EVENT_STORAGEMNG_MOUNT_FAILED);
-    OT_APPCOMM_RETURN_IF_FAIL(ret, OT_STORAGEMNG_EREGISTER_EVENT);
-
-    ret = SS_EVTHUB_Register(OT_EVENT_STORAGEMNG_DEV_CONNECT_FAILED);
-    OT_APPCOMM_RETURN_IF_FAIL(ret, OT_STORAGEMNG_EREGISTER_EVENT);
-
+    /* 事件已由 eventhub_app_init 统一注册（见 eventhub_app.c g_event_table），
+     * 本函数保留仅为兼容调用方，不再执行事件注册。 */
+    (void)0;
     return TD_SUCCESS;
 }
 

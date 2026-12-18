@@ -100,6 +100,33 @@ static const eventhub_event_desc_t g_event_table[] = {
     {EVENTHUB_EV_BATTERY_LEVEL, "device.battery_level"},
     {EVENTHUB_EV_TEMPERATURE, "device.temperature"},
     {EVENTHUB_EV_ETH_LINK_CHANGED, "eth.link_changed"},
+
+    /* 海思 SDK 组件域（recordmng / storagemng / filemng） */
+    {EVENTHUB_EV_RECMNG_FILE_BEGIN, "sdkhi.recmng.file_begin"},
+    {EVENTHUB_EV_RECMNG_FILE_END, "sdkhi.recmng.file_end"},
+    {EVENTHUB_EV_RECMNG_MANUAL_SPLIT_FILE_END, "sdkhi.recmng.manual_split_file_end"},
+    {EVENTHUB_EV_RECMNG_ERROR, "sdkhi.recmng.error"},
+    {EVENTHUB_EV_RECMNG_MUXER_CNT_CHANGE, "sdkhi.recmng.muxer_cnt_change"},
+    {EVENTHUB_EV_RECMNG_TASK_START, "sdkhi.recmng.task_start"},
+    {EVENTHUB_EV_RECMNG_TASK_STOP, "sdkhi.recmng.task_stop"},
+    {EVENTHUB_EV_RECMNG_TASK_AUTO_STOP, "sdkhi.recmng.task_auto_stop"},
+    {EVENTHUB_EV_STORAGEMNG_DEV_UNPLUGED, "sdkhi.storagemng.dev_unpluged"},
+    {EVENTHUB_EV_STORAGEMNG_DEV_CONNECTING, "sdkhi.storagemng.dev_connecting"},
+    {EVENTHUB_EV_STORAGEMNG_DEV_ERROR, "sdkhi.storagemng.dev_error"},
+    {EVENTHUB_EV_STORAGEMNG_DEV_CONNECT_FAILED, "sdkhi.storagemng.dev_connect_failed"},
+    {EVENTHUB_EV_STORAGEMNG_FS_CHECKING, "sdkhi.storagemng.fs_checking"},
+    {EVENTHUB_EV_STORAGEMNG_FS_CHECK_FAILED, "sdkhi.storagemng.fs_check_failed"},
+    {EVENTHUB_EV_STORAGEMNG_FS_EXCEPTION, "sdkhi.storagemng.fs_exception"},
+    {EVENTHUB_EV_STORAGEMNG_MOUNTED, "sdkhi.storagemng.mounted"},
+    {EVENTHUB_EV_STORAGEMNG_MOUNT_FAILED, "sdkhi.storagemng.mount_failed"},
+    {EVENTHUB_EV_FILEMNG_SCAN_COMPLETED, "sdkhi.filemng.scan_completed"},
+    {EVENTHUB_EV_FILEMNG_SCAN_FAIL, "sdkhi.filemng.scan_fail"},
+    {EVENTHUB_EV_FILEMNG_SPACE_FULL, "sdkhi.filemng.space_full"},
+    {EVENTHUB_EV_FILEMNG_SPACE_ENOUGH, "sdkhi.filemng.space_enough"},
+    {EVENTHUB_EV_FILEMNG_REPAIR_BEGIN, "sdkhi.filemng.repair_begin"},
+    {EVENTHUB_EV_FILEMNG_REPAIR_END, "sdkhi.filemng.repair_end"},
+    {EVENTHUB_EV_FILEMNG_REPAIR_FAILED, "sdkhi.filemng.repair_failed"},
+    {EVENTHUB_EV_FILEMNG_UNIDENTIFICATION, "sdkhi.filemng.unidentification"},
 };
 
 #define EVENTHUB_EVENT_COUNT ((int)(sizeof(g_event_table) / sizeof(g_event_table[0])))

@@ -14,8 +14,8 @@
  *     0x06 UI       界面
  *     0x07 DEVICE   电池 / 温度 / USB 等外设
  *     0x08 USH      用户意图（UI Session，UI → HSM 单向业务语义事件）
- *     0x14 SDKHI    海思 SDK 组件域（recordmng/storagemng/filemng 原生事件经 eventhub_shim
- *                   透传注册；ID 由 SDK OT_APPCOMM_EVENTID_BASE=0x10000000 |
+ *     0x14 SDKHI    海思 SDK 组件域（recordmng/storagemng/filemng 原生事件；
+ *                   ID 由 SDK OT_APPCOMM_EVENTID_BASE=0x10000000 |
  *                   (OT_SUBSYSTEM_REF=4)<<20 组合，实测值域 0x14xxxxxx，
  *                   与业务域天然不冲突，业务侧直接引用 SDK 组件头文件中的事件枚举订阅）
  *
@@ -238,6 +238,45 @@ typedef struct
 #define EVENTHUB_EV_TEMPERATURE EVENTHUB_EVENT_ID(EVENTHUB_MODULE_DEVICE, 0x0005)
 /** 有线链路状态变化（仅产测版本使用：arg1 = 0 断开 / 1 连接） */
 #define EVENTHUB_EV_ETH_LINK_CHANGED EVENTHUB_EVENT_ID(EVENTHUB_MODULE_DEVICE, 0x0006)
+
+/* ============================ 海思 SDK 组件域（recordmng / storagemng / filemng） ============================ */
+/* 以下 EVENTHUB_EV_* 与 SDK 头文件 ot_appcomm_define.h / ss_recordmng.h /
+ * ss_storagemng.h / ot_filemng_comm.h 中的 OT_EVENT_* 数值逐项相等：
+ *   base = OT_APPCOMM_EVENTID_BASE (0x10000000)
+ *   subsystem = OT_SUBSYSTEM_REF (4)  => 0x00400000
+ *   值 = 0x10400000 | (module << 12) | index
+ * 订阅方可继续使用 OT_EVENT_*，也可迁移为 EVENTHUB_EV_*。 */
+
+/* recordmng（module = 0x02） */
+#define EVENTHUB_EV_RECMNG_FILE_BEGIN          (0x10402000u)
+#define EVENTHUB_EV_RECMNG_FILE_END            (0x10402001u)
+#define EVENTHUB_EV_RECMNG_MANUAL_SPLIT_FILE_END (0x10402002u)
+#define EVENTHUB_EV_RECMNG_ERROR               (0x10402003u)
+#define EVENTHUB_EV_RECMNG_MUXER_CNT_CHANGE    (0x10402004u)
+#define EVENTHUB_EV_RECMNG_TASK_START          (0x10402005u)
+#define EVENTHUB_EV_RECMNG_TASK_STOP           (0x10402006u)
+#define EVENTHUB_EV_RECMNG_TASK_AUTO_STOP      (0x10402007u)
+
+/* storagemng（module = 0x30） */
+#define EVENTHUB_EV_STORAGEMNG_DEV_UNPLUGED    (0x10430000u)
+#define EVENTHUB_EV_STORAGEMNG_DEV_CONNECTING  (0x10430001u)
+#define EVENTHUB_EV_STORAGEMNG_DEV_ERROR       (0x10430002u)
+#define EVENTHUB_EV_STORAGEMNG_DEV_CONNECT_FAILED (0x10430003u)
+#define EVENTHUB_EV_STORAGEMNG_FS_CHECKING     (0x10430004u)
+#define EVENTHUB_EV_STORAGEMNG_FS_CHECK_FAILED (0x10430005u)
+#define EVENTHUB_EV_STORAGEMNG_FS_EXCEPTION    (0x10430006u)
+#define EVENTHUB_EV_STORAGEMNG_MOUNTED         (0x10430007u)
+#define EVENTHUB_EV_STORAGEMNG_MOUNT_FAILED    (0x10430008u)
+
+/* filemng（module = 0x04） */
+#define EVENTHUB_EV_FILEMNG_SCAN_COMPLETED     (0x10404000u)
+#define EVENTHUB_EV_FILEMNG_SCAN_FAIL          (0x10404001u)
+#define EVENTHUB_EV_FILEMNG_SPACE_FULL         (0x10404002u)
+#define EVENTHUB_EV_FILEMNG_SPACE_ENOUGH       (0x10404003u)
+#define EVENTHUB_EV_FILEMNG_REPAIR_BEGIN       (0x10404004u)
+#define EVENTHUB_EV_FILEMNG_REPAIR_END         (0x10404005u)
+#define EVENTHUB_EV_FILEMNG_REPAIR_FAILED      (0x10404006u)
+#define EVENTHUB_EV_FILEMNG_UNIDENTIFICATION   (0x10404007u)
 
 #ifdef __cplusplus
 }

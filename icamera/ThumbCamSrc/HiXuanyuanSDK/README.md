@@ -21,7 +21,7 @@ HiXuanyuanSDK/
 │   ├── dtcf/          libdtcf.a + ss_dtcf.h（DTCF 索引）
 │   ├── fstool/        libfstool.a + ss_fstool.h（格式化/检查工具）
 │   ├── exfattool/     libexfat.a + ss_exfat.h（exFAT 格式化）
-│   ├── eventhub/      ss_eventhub.h（仅头；SS_EVTHUB_* 实现由 ../eventhub/eventhub_shim.c 提供）
+│   ├── eventhub/      ss_eventhub.h（已移除：事件改由 ThumbCam 自有 eventhub 直接注册发布）
 │   ├── media/         ot_media_*/ss_media_*（媒体类型定义头，无库）
 │   ├── uproc/         libuproc.a + ss_userproc.h（proc 调试节点，storage 模块在用）
 │   ├── ottimer/       libottimer.a（recorder_pro 内部 SS_TIMER_* 依赖；无对外头引用）
@@ -59,7 +59,7 @@ HiXuanyuanSDK/
 - **ndk 头**：36 → 24（13 源头 + 11 adapt），仅保留 recordmng 头链实际引用的 mapi 声明；vdec/vgs/hdmi/ahd/serdes 及 inner 子树未收录
 
 ## 依赖模块
-- `eventhub`：SDK 组件的 SS_EVTHUB_* 事件由 `eventhub/eventhub_shim.c` 转发到自有事件总线（**不链 SDK libeventhub.a**）
+- `eventhub`：SDK 组件事件直接注册进自有事件总线（`eventhub_events.h` 定义，`eventhub_app_init` 统一注册；**不链 SDK libeventhub.a**）
 - `CircleQueue`/`PUB`：recordmng 数据源适配（recordmng_source.c 消费 CQ 码流，帧头用 PUB 的 PRIVATEFRAMEHEADER）
 - baseline MPP（securec.h 等原生头 + libsecurec.a）
 - PUB/LogManager（SS_LOG_Print 目前直出 stdout，正式版建议收敛到 LogManager 后移除直出）

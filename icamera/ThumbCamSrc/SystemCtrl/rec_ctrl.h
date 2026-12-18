@@ -28,8 +28,8 @@ extern "C"
 /**
  * @brief  初始化录像管理（SS_RECMNG_Init 注入 MediaOps + 注册 SDK 事件）
  * @return 0 成功，-1 失败（重复初始化 / SDK 初始化失败）
- * @note   须在 eventhub_app_init() 之后调用（SS_RECMNG_RegisterEvent 经
- *         eventhub_shim 落到自有 hub）；SD 未就绪时仍可初始化，任务启动
+ * @note   须在 eventhub_app_init() 之后调用（SS_RECMNG_RegisterEvent 已为兼容空壳，
+ *         SDK 事件由 eventhub_app_init 统一注册）；SD 未就绪时仍可初始化，任务启动
  *         失败由 rec_task_start 返回错误体现
  */
 int rec_ctrl_init(void);

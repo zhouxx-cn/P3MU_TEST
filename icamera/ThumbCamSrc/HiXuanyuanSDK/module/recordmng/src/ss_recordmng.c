@@ -12,7 +12,8 @@
 #include <pthread.h>
 #include <time.h>
 #include <errno.h>
-#include "ss_eventhub.h"
+#include "eventhub.h"
+#include "eventhub_events.h"
 #include "ss_appcomm_util.h"
 #include "recordmng_muxer_core.h"
 #include "recordmng_source.h"
@@ -251,7 +252,7 @@ static td_s32 RECMNG_StopTask(td_handle taskHdl, td_bool isDropCache, td_bool is
     return TD_SUCCESS;
 }
 
-static td_void RECMNG_ProcStartStopEvent(td_handle taskHdl, OT_REC_EVENT_E eventCode, OT_EVENT_S *event)
+static td_void RECMNG_ProcStartStopEvent(td_handle taskHdl, OT_REC_EVENT_E eventCode, eventhub_event_t *event)
 {
     RECMNG_TaskCtx *taskCtx = TD_NULL;
     RECMNG_GetTaskCtx(taskHdl, &taskCtx);
@@ -273,7 +274,7 @@ static td_void RECMNG_ProcStartStopEvent(td_handle taskHdl, OT_REC_EVENT_E event
         OT_COND_SIGNAL(taskCtx->recEventCond);
         OT_MUTEX_UNLOCK(taskCtx->stateMutex);
 
-        event->EventID = OT_EVENT_RECMNG_TASK_START;
+        event->event_id = EVENTHUB_EV_RECMNG_TASK_START;
         break;
     case OT_REC_EVENT_STOP:
         OT_MUTEX_LOCK(taskCtx->stateMutex);
@@ -284,11 +285,11 @@ static td_void RECMNG_ProcStartStopEvent(td_handle taskHdl, OT_REC_EVENT_E event
         if (taskCtx->isAutoStop == TD_TRUE)
         {
             taskCtx->isAutoStop = TD_FALSE;
-            event->EventID = OT_EVENT_RECMNG_TASK_AUTO_STOP;
+            event->event_id = EVENTHUB_EV_RECMNG_TASK_AUTO_STOP;
         }
         else
         {
-            event->EventID = OT_EVENT_RECMNG_TASK_STOP;
+            event->event_id = EVENTHUB_EV_RECMNG_TASK_STOP;
         }
         break;
     default:
@@ -376,7 +377,7 @@ static td_s32 RECMNG_ProcFileEvent(RECMNG_TaskCtx *taskCtx, const OT_REC_EVENT_I
     return TD_SUCCESS;
 }
 
-static td_s32 RECMNG_PreProcFileEvent(td_handle taskHdl, const OT_REC_EVENT_INFO_S *eventInfo, OT_EVENT_S *event)
+static td_s32 RECMNG_PreProcFileEvent(td_handle taskHdl, const OT_REC_EVENT_INFO_S *eventInfo, eventhub_event_t *event)
 {
     td_s32 ret;
     RECMNG_TaskCtx *taskCtx = TD_NULL;
@@ -388,29 +389,32 @@ static td_s32 RECMNG_PreProcFileEvent(td_handle taskHdl, const OT_REC_EVENT_INFO
         ret = RECMNG_ProcFileEvent(taskCtx, eventInfo);
         OT_APPCOMM_RETURN_IF_FAIL(ret, ret);
 
-        event->EventID = OT_EVENT_RECMNG_FILE_BEGIN;
-        ret = snprintf_s(event->aszPayload, EVENT_PAYLOAD_LEN, OT_REC_FILE_NAME_LEN - 1, "%s",
+        event->event_id = EVENTHUB_EV_RECMNG_FILE_BEGIN;
+        ret = snprintf_s((char *)event->payload, EVENTHUB_PAYLOAD_MAX, OT_REC_FILE_NAME_LEN - 1, "%s",
                          eventInfo->unEventInfo.stFileInfo.aszFileName);
         OT_APPCOMM_LOG_AND_RETURN_IF_EXPR_FALSE((ret != -1), TD_FAILURE, "snprintf_s");
+        event->payload_len = (uint32_t)ret;
         break;
     case OT_REC_EVENT_NEW_FILE_END:
         ret = RECMNG_ProcFileEvent(taskCtx, eventInfo);
         OT_APPCOMM_RETURN_IF_FAIL(ret, ret);
 
-        event->EventID = OT_EVENT_RECMNG_FILE_END;
-        ret = snprintf_s(event->aszPayload, EVENT_PAYLOAD_LEN, OT_REC_FILE_NAME_LEN - 1, "%s",
+        event->event_id = EVENTHUB_EV_RECMNG_FILE_END;
+        ret = snprintf_s((char *)event->payload, EVENTHUB_PAYLOAD_MAX, OT_REC_FILE_NAME_LEN - 1, "%s",
                          eventInfo->unEventInfo.stFileInfo.aszFileName);
         OT_APPCOMM_LOG_AND_RETURN_IF_EXPR_FALSE((ret != -1), TD_FAILURE, "snprintf_s");
+        event->payload_len = (uint32_t)ret;
         break;
     case OT_REC_EVENT_NEW_MANUAL_SPLIT_FILE_END:
         ret = RECMNG_ProcFileEvent(taskCtx, eventInfo);
         OT_APPCOMM_RETURN_IF_FAIL(ret, ret);
 
         RECMNG_SetTaskState(taskHdl, RECMNG_TASK_STATE_STARTED);
-        event->EventID = OT_EVENT_RECMNG_MANUAL_SPLIT_FILE_END;
-        ret = snprintf_s(event->aszPayload, EVENT_PAYLOAD_LEN, OT_REC_FILE_NAME_LEN - 1, "%s",
+        event->event_id = EVENTHUB_EV_RECMNG_MANUAL_SPLIT_FILE_END;
+        ret = snprintf_s((char *)event->payload, EVENTHUB_PAYLOAD_MAX, OT_REC_FILE_NAME_LEN - 1, "%s",
                          eventInfo->unEventInfo.stFileInfo.aszFileName);
         OT_APPCOMM_LOG_AND_RETURN_IF_EXPR_FALSE((ret != -1), TD_FAILURE, "snprintf_s");
+        event->payload_len = (uint32_t)ret;
 
         if (taskCtx->isAutoStop == TD_TRUE)
         {
@@ -436,7 +440,8 @@ static td_s32 RECMNG_PreProcRecEvent(TD_MW_PTR recObj, const OT_REC_EVENT_INFO_S
     ret = RECMNG_GetTaskHdl(recObj, &taskHdl);
     OT_APPCOMM_RETURN_IF_FAIL(ret, ret);
 
-    OT_EVENT_S event = {0};
+    eventhub_event_t event;
+    eventhub_event_init(&event, EVENTHUB_EV_RECMNG_FILE_BEGIN);
 
     MLOGI("TaskHdl[%u], EventCode[%d]\n", taskHdl, eventInfo->enEventCode);
     switch (eventInfo->enEventCode)
@@ -456,23 +461,24 @@ static td_s32 RECMNG_PreProcRecEvent(TD_MW_PTR recObj, const OT_REC_EVENT_INFO_S
     case OT_REC_EVENT_ERR_CLOSE_FILE_FAIL:  /* fall-through */
     case OT_REC_EVENT_ERR_READ_DATA_ERROR:  /* fall-through */
     case OT_REC_EVENT_ERR_INTERNAL_OPERATION_FAIL:
-        event.EventID = OT_EVENT_RECMNG_ERROR;
-        event.s32Result = eventInfo->unEventInfo.stErrorInfo.s32ErrorCode;
-        ret = snprintf_s(event.aszPayload, EVENT_PAYLOAD_LEN, OT_REC_FILE_NAME_LEN - 1, "%s",
+        event.event_id = EVENTHUB_EV_RECMNG_ERROR;
+        event.result = eventInfo->unEventInfo.stErrorInfo.s32ErrorCode;
+        ret = snprintf_s((char *)event.payload, EVENTHUB_PAYLOAD_MAX, OT_REC_FILE_NAME_LEN - 1, "%s",
                          eventInfo->unEventInfo.stErrorInfo.aszFileName);
         OT_APPCOMM_LOG_AND_RETURN_IF_EXPR_FALSE((ret != -1), TD_FAILURE, "snprintf_s");
+        event.payload_len = (uint32_t)ret;
         break;
     default:
         return TD_SUCCESS;
     }
     event.arg1 = (td_s32)taskHdl;
-    ret = SS_EVTHUB_Publish(&event);
-    if (ret != TD_SUCCESS)
+    ret = eventhub_publish(&event);
+    if (ret != EVENTHUB_OK)
     {
         MLOGE("Error Code[0x%08X]\n\n", ret);
     }
-    MLOGI("TaskHdl[%u], Publish event: id[%u] arg1[%d] arg2[%d] result[%d] payload[%s]\n", taskHdl, event.EventID,
-          event.arg1, event.arg2, event.s32Result, event.aszPayload);
+    MLOGI("TaskHdl[%u], Publish event: id[%u] arg1[%d] arg2[%d] result[%d] payload[%s]\n", taskHdl, event.event_id,
+          event.arg1, event.arg2, event.result, (char *)event.payload);
     return TD_SUCCESS;
 }
 
@@ -1299,24 +1305,8 @@ td_s32 SS_RECMNG_Deinit(td_void)
 
 td_s32 SS_RECMNG_RegisterEvent(td_void)
 {
-    td_s32 ret;
-
-    ret = SS_EVTHUB_Register(OT_EVENT_RECMNG_FILE_BEGIN);
-    OT_APPCOMM_RETURN_IF_FAIL(ret, ret);
-    ret = SS_EVTHUB_Register(OT_EVENT_RECMNG_FILE_END);
-    OT_APPCOMM_RETURN_IF_FAIL(ret, ret);
-    ret = SS_EVTHUB_Register(OT_EVENT_RECMNG_MANUAL_SPLIT_FILE_END);
-    OT_APPCOMM_RETURN_IF_FAIL(ret, ret);
-    ret = SS_EVTHUB_Register(OT_EVENT_RECMNG_ERROR);
-    OT_APPCOMM_RETURN_IF_FAIL(ret, ret);
-    ret = SS_EVTHUB_Register(OT_EVENT_RECMNG_MUXER_CNT_CHANGE);
-    OT_APPCOMM_RETURN_IF_FAIL(ret, ret);
-    ret = SS_EVTHUB_Register(OT_EVENT_RECMNG_TASK_START);
-    OT_APPCOMM_RETURN_IF_FAIL(ret, ret);
-    ret = SS_EVTHUB_Register(OT_EVENT_RECMNG_TASK_STOP);
-    OT_APPCOMM_RETURN_IF_FAIL(ret, ret);
-    ret = SS_EVTHUB_Register(OT_EVENT_RECMNG_TASK_AUTO_STOP);
-    OT_APPCOMM_RETURN_IF_FAIL(ret, ret);
-
+    /* 事件已由 eventhub_app_init 统一注册（见 eventhub_app.c g_event_table），
+     * 本函数保留仅为兼容调用方，不再执行事件注册。 */
+    (void)0;
     return TD_SUCCESS;
 }

@@ -9,7 +9,6 @@
 #include <pthread.h>
 #include <unistd.h>
 #include <errno.h>
-#include "ss_eventhub.h"
 #include "ss_appcomm_util.h"
 #include "recordmng_muxer_async.h"
 #if defined(CONFIG_RECORDMNG_MP4)

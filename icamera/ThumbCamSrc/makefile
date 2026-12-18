@@ -18,8 +18,8 @@ include profile
 include ../../baseline/baseline_version.mk
 
 # ---- 功能模块清单 ----
-# HiXuanyuanSDK：海思录像/存储栈移植集合（依赖 eventhub 的 shim 提供 SS_EVTHUB_* 实现，
-# 头链被 SystemCtrl/storage_ctrl 引用，须参与编译循环而非仅被链接 find 收集）
+# HiXuanyuanSDK：海思录像/存储栈移植集合（SDK 组件事件直接注册进自有 eventhub，
+# 已不依赖 eventhub_shim；头链被 SystemCtrl/storage_ctrl 引用，须参与编译循环而非仅被链接 find 收集）
 MODS := PUB Param RShell CircleQueue StateMachine XrsSdk UI eventhub HiXuanyuanSDK SystemCtrl NET
 
 # 调试用 RTSP 服务

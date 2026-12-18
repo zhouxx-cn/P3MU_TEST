@@ -6,6 +6,8 @@
  */
 
 #include "recordmng_muxer_async.h"
+#include "eventhub.h"
+#include "eventhub_events.h"
 
 #ifdef RECMNG_SUPPORT_ASYNC_STOP
 typedef struct {
@@ -27,11 +29,11 @@ td_void RECMNG_AddDestroyMuxerInfo(td_handle taskHdl, const RECMNG_MuxerAsyncDes
         ++(taskInfo->muxerCnt);
 
         if (taskInfo->muxerCnt != taskInfo->publishedMuxerCnt) {
-            OT_EVENT_S event;
-            event.EventID = OT_EVENT_RECMNG_MUXER_CNT_CHANGE;
+            eventhub_event_t event;
+            eventhub_event_init(&event, EVENTHUB_EV_RECMNG_MUXER_CNT_CHANGE);
             event.arg1 = taskHdl;
             event.arg2 = taskInfo->muxerCnt;
-            td_s32 ret = SS_EVTHUB_Publish(&event);
+            td_s32 ret = eventhub_publish(&event);
             if (ret != TD_SUCCESS) {
                 MLOGE("Error Code[0x%08X]\n\n", ret);
             }
@@ -154,12 +156,12 @@ static td_void RECMNG_PublishAsyncDestroyMsg(RECMNG_TaskAsyncDestroyInfo *taskIn
 {
     OT_MUTEX_LOCK(g_asyncDestroyCtx.muxerInfoMutex);
     if (taskInfo->muxerCnt != taskInfo->publishedMuxerCnt) {
-        OT_EVENT_S event;
-        event.EventID = OT_EVENT_RECMNG_MUXER_CNT_CHANGE;
+        eventhub_event_t event;
+        eventhub_event_init(&event, EVENTHUB_EV_RECMNG_MUXER_CNT_CHANGE);
         td_u32 muxerCnt = RECMNG_GetAllTaskMuxerCnt();
         event.arg1 = (muxerCnt == 0 ? OT_RECMNG_MUXER_CNT_TO_ALL_TASKS_IS_ZERO : (td_s32)taskIdx);
         event.arg2 = (muxerCnt == 0 ? 0 : taskInfo->muxerCnt);
-        td_s32 ret = SS_EVTHUB_Publish(&event);
+        td_s32 ret = eventhub_publish(&event);
         MLOGI("destroy Muxer, Publish OT_EVENT_RECMNG_MUXER_CNT_CHANGE, ret[x%08x], arg1[%d], arg2[%d]\n",
             ret, event.arg1, event.arg2);
 
