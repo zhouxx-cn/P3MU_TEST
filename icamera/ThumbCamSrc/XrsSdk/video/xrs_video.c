@@ -183,9 +183,22 @@ int32_t Xrs_Video_SetEncodeCodec(XRS_VIDEO_CODEC_E eCodec)
     return s32Ret;
 }
 
-int32_t Xrs_Video_SetResolution(uint32_t wWidth, uint32_t hHeight)
+/* 分辨率档位表：Edvr.cfg [VIDEO] ResGear 只存档位值，映射在此展开； */
+static const struct
 {
-    if ((0 == wWidth) || (0 == hHeight))
+    uint32_t u32Width;
+    uint32_t u32Height;
+} s_astGear[] = {
+    {2304, 1296}, /* 0: 1296P */
+    {1920, 1080}, /* 1: 1920P */
+    {1080, 720},  /* 2: 720P */
+};
+#define XRS_VIDEO_GEAR_NUM (sizeof(s_astGear) / sizeof(s_astGear[0]))
+
+int32_t Xrs_Video_SetResolutionGear(int32_t s32Gear)
+{
+    int32_t s32Ret;
+    if ((s32Gear < 0) || (s32Gear >= (int32_t)XRS_VIDEO_GEAR_NUM))
     {
         return XRS_ERR_PARAM;
     }
@@ -196,13 +209,36 @@ int32_t Xrs_Video_SetResolution(uint32_t wWidth, uint32_t hHeight)
         pthread_mutex_unlock(&g_stVideo.mtx);
         return XRS_ERR_NOT_INIT;
     }
-    g_stVideo.u32Width = wWidth;
-    g_stVideo.u32Height = hHeight;
+    g_stVideo.u32Width = s_astGear[s32Gear].u32Width;
+    g_stVideo.u32Height = s_astGear[s32Gear].u32Height;
 
-    int32_t s32Ret = ApplyEncParamLocked();
+    s32Ret = ApplyEncParamLocked();
     pthread_mutex_unlock(&g_stVideo.mtx);
 
+    if (s32Ret != XRS_OK)
+    {
+        XRS_LOG_E("ApplyEncParamLocked failed, ret = %d", s32Ret);
+    }
     return s32Ret;
+}
+
+int32_t Xrs_Video_GetGearAttr(int32_t s32Gear, uint32_t *pu32Width, uint32_t *pu32Height)
+{
+    if ((s32Gear < 0) || (s32Gear >= (int32_t)XRS_VIDEO_GEAR_NUM))
+    {
+        XRS_LOG_E("s32Gear = %d out of range, clamp to 0", s32Gear);
+        s32Gear = 0;
+    }
+
+    if (pu32Width != NULL)
+    {
+        *pu32Width = s_astGear[s32Gear].u32Width;
+    }
+    if (pu32Height != NULL)
+    {
+        *pu32Height = s_astGear[s32Gear].u32Height;
+    }
+    return XRS_OK;
 }
 
 int32_t Xrs_Video_SetBitrate(uint32_t kbps)

@@ -3,6 +3,8 @@
 #  ui_menu/ui_setting/ui_popup)，common.mak 自动递归收集；
 #  排除参考示例 ui_integration_example.c
 EXCLUDE_SRCS := ui_main/ui_integration_example.c
+# param_apply.h：EVENTHUB_CFG_* 参数域 ID 权威定义
+INCPATH += -I../SystemCtrl
 include ../common.mak
 
 INCPATH+= -I../OpenSource/lvgl

@@ -61,8 +61,17 @@ int ui_cam_intent_pb_delete(int index);
 /** USB 模式选择 @param mode 0 仅充电 / 1 UVC / 2 存储（EVENTHUB_USB_MODE_*） */
 int ui_cam_intent_usb_mode_select(int mode);
 
-/** 配置更新 @param cfg_id EVENTHUB_CFG_ID_*；@param value 新值 */
+/** 配置更新 @param cfg_id CFG_ID_ID_*；@param value 新值 */
 int ui_cam_intent_cfg_update(int cfg_id, int value);
+
+/** WiFi 开关意图（不走配置，即时生效；重启默认关闭） */
+int ui_cam_intent_wifi_switch(int on);
+
+/** 格式化 SD 卡意图（确认后发布，完成经 SYS_FORMAT_DONE 回执） */
+int ui_cam_intent_format_sd(void);
+
+/** 恢复出厂设置意图（确认后发布，完成经 SYS_FACTORY_DONE 回执） */
+int ui_cam_intent_factory_reset(void);
 
 /* ==================== 状态查询与回执（UI 线程） ==================== */
 

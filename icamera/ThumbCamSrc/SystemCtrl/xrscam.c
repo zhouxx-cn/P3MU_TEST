@@ -11,6 +11,7 @@
 #include "watchdog_ctrl.h"
 #include "sysctrl_common.h"
 #include "param_api.h"
+#include "param_apply.h" /* 参数语义层：启动挂载（缺键补默认 + 越界 clamp） */
 #include "eventhub_app.h"
 #include "storage_ctrl.h"
 #include "filemng_ctrl.h"
@@ -90,6 +91,7 @@ int main(void)
     sysctrl_init(); /* 初始化系统控制模块 */
 
     param_init(); /* 初始化参数模块 */
+    param_apply_init(); /* 参数语义层挂载：缺键补默认 + 越界 clamp（须在 XrsSdk init 前完成补键） */
 
     eventhub_app_init(); /* 初始化事件路由模块（注册全部常用事件） */
 
@@ -124,7 +126,7 @@ int main(void)
     /* 样机（IPC 三键板）无电源键：上电直接模拟"电源键短按"驱动 HSM
      * 从 POWER_OFF 进入 WORKING，打通 UI↔eventhub↔HSM 全链路。
      * 真机（带电源键）删除本行，由 input_key_ctrl 的电源键事件开机。 */
-    ThumCam_HSM_PostEvent(MSG_KEY_POWER_SHORT, NULL);
+    ThumCam_HSM_PostEvent(MSG_KEY_POWER_SHORT, NULL, 0);
 
     /* 开启主码流编码, 音视频帧开始进入 CircleQueue 供录像消费。
     * 注: 生产环境应由录像状态机按需启停, 此处为打通链路在启动时常开。 */

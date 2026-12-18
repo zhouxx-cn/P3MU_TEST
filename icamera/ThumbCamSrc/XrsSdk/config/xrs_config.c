@@ -17,6 +17,7 @@
 
 #include "xrs_config.h"
 #include "xrs_log.h"
+#include "xrs_video.h" /* Xrs_Video_GetGearAttr：ResGear 档位展开 */
 #include "param_api.h"
 #include "global_filepath.h"
 
@@ -82,31 +83,33 @@ int32_t Xrs_Config_Load(XRS_CONFIG_S *pstCfg)
     }
     fclose(fp);
 
-    /* 视频 */
-    pstCfg->stVideo.u32MainWidth = param_get_value_int("XRS_VIDEO", "MainWidth", pstCfg->stVideo.u32MainWidth);
-    pstCfg->stVideo.u32MainHeight = param_get_value_int("XRS_VIDEO", "MainHeight", pstCfg->stVideo.u32MainHeight);
-    pstCfg->stVideo.u32MainFps = param_get_value_int("XRS_VIDEO", "MainFps", pstCfg->stVideo.u32MainFps);
-    pstCfg->stVideo.u32MainBitRate = param_get_value_int("XRS_VIDEO", "MainBitrate", pstCfg->stVideo.u32MainBitRate);
+    /* 视频：分辨率只存档位值（ResGear） */
+    int32_t s32Gear = param_get_value_int("VIDEO", "ResGear", 0);
+    (void)Xrs_Video_GetGearAttr(s32Gear, &pstCfg->stVideo.u32MainWidth, &pstCfg->stVideo.u32MainHeight);
 
-    pstCfg->stVideo.u32MainGop = param_get_value_int("XRS_VIDEO", "MainGop", pstCfg->stVideo.u32MainGop);
-    pstCfg->stVideo.s32MainCodec = param_get_value_int("XRS_VIDEO", "MainEncType", pstCfg->stVideo.s32MainCodec);
+    pstCfg->stVideo.u32MainFps = param_get_value_int("VIDEO", "MainFps", (int)pstCfg->stVideo.u32MainFps);
+    pstCfg->stVideo.u32MainBitRate = param_get_value_int("VIDEO", "MainBitrate", (int)pstCfg->stVideo.u32MainBitRate);
 
-    pstCfg->stVideo.u32SubWidth = param_get_value_int("XRS_VIDEO", "SubWidth", pstCfg->stVideo.u32SubWidth);
-    pstCfg->stVideo.u32SubHeight = param_get_value_int("XRS_VIDEO", "SubHeight", pstCfg->stVideo.u32SubHeight);
+    pstCfg->stVideo.u32MainGop = param_get_value_int("VIDEO", "MainGop", (int)pstCfg->stVideo.u32MainGop);
+    pstCfg->stVideo.s32MainCodec = param_get_value_int("VIDEO", "MainEncType", (int)pstCfg->stVideo.s32MainCodec);
 
-    /* 音频 */
-    pstCfg->stAudio.s32Codec = param_get_value_int("XRS_AUDIO", "AudioType", pstCfg->stAudio.s32Codec);
-    pstCfg->stAudio.u32SampleRate = param_get_value_int("XRS_AUDIO", "SampleRate", pstCfg->stAudio.u32SampleRate);
-    pstCfg->stAudio.s32Volume = param_get_value_int("XRS_AUDIO", "Volume", pstCfg->stAudio.s32Volume);
+    pstCfg->stVideo.u32SubWidth = param_get_value_int("VIDEO", "SubWidth", (int)pstCfg->stVideo.u32SubWidth);
+    pstCfg->stVideo.u32SubHeight = param_get_value_int("VIDEO", "SubHeight", (int)pstCfg->stVideo.u32SubHeight);
+
+    /* 音频：[AUDIO_IN]（mic 采集，当前唯一生效）；[AUDIO_OUT]（喇叭预留，生效链后续接） */
+    pstCfg->stAudio.s32Codec = param_get_value_int("AUDIO_IN", "AudioType", (int)pstCfg->stAudio.s32Codec);
+    pstCfg->stAudio.u32SampleRate = param_get_value_int("AUDIO_IN", "SampleRate", (int)pstCfg->stAudio.u32SampleRate);
+    pstCfg->stAudio.s32Volume = param_get_value_int("AUDIO_IN", "Volume", (int)pstCfg->stAudio.s32Volume);
 
     /* 抓拍 */
-    pstCfg->stSnapshot.u32JpegQlty = param_get_value_int("XRS_SNAPSHOT", "JpegQuality", pstCfg->stSnapshot.u32JpegQlty);
+    pstCfg->stSnapshot.u32JpegQlty =
+        param_get_value_int("SNAPSHOT", "JpegQuality", (int)pstCfg->stSnapshot.u32JpegQlty);
 
     /* OSD */
-    pstCfg->stOsd.s32WatermarkEn = param_get_value_int("XRS_OSD", "WatermarkEnable", pstCfg->stOsd.s32WatermarkEn);
-    pstCfg->stOsd.s32TimeStampEn = param_get_value_int("XRS_OSD", "TimeStampEnable", pstCfg->stOsd.s32TimeStampEn);
+    pstCfg->stOsd.s32WatermarkEn = param_get_value_int("OSD", "WatermarkEnable", (int)pstCfg->stOsd.s32WatermarkEn);
+    pstCfg->stOsd.s32TimeStampEn = param_get_value_int("OSD", "TimeStampEnable", (int)pstCfg->stOsd.s32TimeStampEn);
 
-    param_get_value_str("XRS_OSD", "Watermark", pstCfg->stOsd.szWatermark, pstCfg->stOsd.szWatermark,
+    param_get_value_str("OSD", "Watermark", pstCfg->stOsd.szWatermark, pstCfg->stOsd.szWatermark,
                         sizeof(pstCfg->stOsd.szWatermark));
 
     memcpy(&g_stConfig, pstCfg, sizeof(XRS_CONFIG_S));

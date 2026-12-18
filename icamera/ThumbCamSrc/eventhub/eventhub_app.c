@@ -31,6 +31,8 @@ static const eventhub_event_desc_t g_event_table[] = {
     {EVENTHUB_EV_SYS_SCREENSAVER_ENTER, "sys.screensaver_enter"},
     {EVENTHUB_EV_SYS_SCREENSAVER_EXIT, "sys.screensaver_exit"},
     {EVENTHUB_EV_SYS_AUTO_POWEROFF, "sys.auto_poweroff"},
+    {EVENTHUB_EV_SYS_FORMAT_DONE, "sys.format_done"},
+    {EVENTHUB_EV_SYS_FACTORY_DONE, "sys.factory_done"},
     {EVENTHUB_EV_SYS_BATTERY_LOW, "sys.battery_low"},
     {EVENTHUB_EV_SYS_OVER_TEMP, "sys.over_temp"},
     {EVENTHUB_EV_SYS_STATE_CHANGED, "sys.state_changed"},
@@ -88,6 +90,9 @@ static const eventhub_event_desc_t g_event_table[] = {
     {EVENTHUB_EV_USH_USB_MODE_SELECT, "ush.usb_mode_select"},
     {EVENTHUB_EV_USH_CFG_UPDATE, "ush.cfg_update"},
     {EVENTHUB_EV_USH_USER_ACTIVITY, "ush.user_activity"},
+    {EVENTHUB_EV_USH_WIFI_SWITCH, "ush.wifi_switch"},
+    {EVENTHUB_EV_USH_FORMAT_SD, "ush.format_sd"},
+    {EVENTHUB_EV_USH_FACTORY_RESET, "ush.factory_reset"},
 
     /* 界面 */
     {EVENTHUB_EV_UI_REFRESH, "ui.refresh"},

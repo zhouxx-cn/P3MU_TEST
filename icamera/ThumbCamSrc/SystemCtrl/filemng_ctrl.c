@@ -533,3 +533,21 @@ int filemng_ctrl_repair_now(void)
     FM_LOG_I("manual repair done");
     return 0;
 }
+
+int filemng_ctrl_loop_del_cb(const char *filename)
+{
+    if (filename == NULL || filename[0] == '\0')
+    {
+        FM_LOG_E("loop del: bad filename");
+        return -1;
+    }
+    if (remove(filename) != 0)
+    {
+        FM_LOG_E("loop del %s failed", filename);
+        return -1;
+    }
+    FM_LOG_I("loop overwritten file removed: %s", filename);
+    /* 列表变化（arg1=1 删除）通知 UI/相册；回调在 recordmng 线程，派发为异步 */
+    (void)eventhub_publish_simple(EVENTHUB_EV_FILE_LIST_CHANGED, 1, 0, filename, (uint32_t)strlen(filename) + 1);
+    return 0;
+}

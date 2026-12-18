@@ -130,7 +130,7 @@ int  net_get_ap_switch(void);     /* 读用户 AP 开关（默认 0） */
 
 > 休眠/唤醒动作原语 `net_wifi_sleep/net_wifi_wake` 为内部实现，对外统一走 `net_on_sleep/net_on_wake`（见 3 节生命周期）。
 
-- STA 配置（SSID/密码）**写入 param**（`param_set_value_*` 内含 `param_save()`），网络模块不自建配置文件；
+- STA 配置（SSID/密码）**写入 param**（`param_set_value_*` 只写内存树，随后显式调 `param_save()` 原子落盘，见 `wifi_param_set_str`），网络模块不自建配置文件；
 - AP 配置**不进 param**：SSID/密码为固件宏，见 6.5。
 
 ### 3.2 蓝牙接口（net_api.h 声明，net_bt.c 实现）—— AIC8800D80 Combo 真实对接
@@ -247,7 +247,7 @@ ApStaStatusCheck、btProTest、FtpOperate、ApplyDID、DomainResolution、UdpPus
 | `bt` | `name` | str | 蓝牙广播名（可选，缺省用固件前缀 `P3MU-CAM`） |
 
 - **不保存 WiFi 模式（`wifi.mode` 已移除）**：启动一律默认关 WiFi，运行模式由产测/用户开关/APP 触发决定，不持久化；
-- 读写统一走 `param_get_value_*` / `param_set_value_*`（`param_set_value_*` 内含 `param_save()`）；
+- 读写统一走 `param_get_value_*` / `param_set_value_*`；注意 `param_set_value_*` **只改内存树不落盘**，持久化必须显式调 `param_save()`（`param_api.c` 中两者分离，勿臆测 set 即落盘）；
 - AP 的 SSID/密码**不写 param、UI 不提供修改**（见 6.5）；
 - 参数文件损坏时回退 `param_resume_default()`。
 

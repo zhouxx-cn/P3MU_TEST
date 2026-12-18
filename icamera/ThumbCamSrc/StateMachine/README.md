@@ -447,7 +447,7 @@ int main(void)
         return -1;
 
     /* ... 各事件生产者线程启动，例如按键线程： ... */
-    /* ThumCam_HSM_PostEvent(MSG_KEY_POWER_SHORT, NULL);   // 开机 */
+    /* ThumCam_HSM_PostEvent(MSG_KEY_POWER_SHORT, NULL, 0);   // 开机 */
 
     /* ... 收到关机完成通知后 ... */
     ThumCam_HSM_Stop();
@@ -455,14 +455,15 @@ int main(void)
 }
 ```
 
-投递带值事件（param 传值转指针）：
+投递带值事件（payload 值拷贝入队，调用返回后原缓冲即可释放）：
 
 ```c
-ThumCam_HSM_PostEvent(MSG_USB_MODE_SELECT,
-                      (void *)(intptr_t)THUMCAM_USB_UVC);
+int v = THUMCAM_USB_UVC;
+ThumCam_HSM_PostEvent(MSG_USB_MODE_SELECT, &v, sizeof(v));
 ```
 
-> param 生命周期：事件被处理前必须保持有效；传值请转指针（如上）。
+> e->param 仅在状态函数本次派发期间有效（指向队列节点值拷贝），状态函数
+> 要留存必须当场拷贝；字符串/多字段一律走定长结构体值拷贝，禁止传裸指针。
 
 ---
 

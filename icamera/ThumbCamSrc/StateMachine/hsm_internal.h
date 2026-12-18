@@ -11,10 +11,19 @@
 #include <stdbool.h>
 #include <pthread.h>
 #include "thumcam_hsm.h"     /* 消息枚举、状态对象声明、公共 API */
-#include "eventhub_events.h" /* EVENTHUB_CFG_ID_MAX（配置数组维度） */
+#include "eventhub_events.h" /* 事件 ID 与负载定义（USH/KEY/MEDIA 域桥接用） */
 
 /* 消息队列深度：状态机事件频率低（按键/定时器/业务完成），64 足够 */
 #define HFSM_QUEUE_DEPTH 64
+
+/* 队列节点：负载值拷贝进 buf（多生产者安全——调用方返回后即可释放原缓冲；
+ * 常驻开销 64 × sizeof(hsm_queue_node_t) ≈ 8.7KB 静态内存） */
+typedef struct
+{
+    HSM_SIG_T sig;                      /* 消息信号 */
+    uint16_t  len;                      /* 负载字节数，0 表示无负载 */
+    uint8_t   buf[HSM_MSG_PAYLOAD_MAX]; /* 负载数据（值拷贝） */
+} hsm_queue_node_t;
 
 typedef struct
 {
@@ -27,8 +36,8 @@ typedef struct
     hsm_t *init_state; /* 初始状态（派发线程初始化时使用） */
     pthread_t thread;
 
-    /* ---- 消息队列（多生产者单消费者，q_lock 保护） ---- */
-    hsm_event_t queue[HFSM_QUEUE_DEPTH];
+    /* ---- 消息队列（多生产者单消费者，q_lock 保护；节点值拷贝） ---- */
+    hsm_queue_node_t queue[HFSM_QUEUE_DEPTH];
     int q_head;  /* 出队下标 */
     int q_tail;  /* 入队下标 */
     int q_count; /* 当前元素个数 */
@@ -51,10 +60,11 @@ typedef struct
     /* ---- 倒计时拍照秒数（q_lock 保护；PHOTO_DELAY 进入时读取） ---- */
     int delay_photo_sec;
 
-    /* ---- 工作模式与配置（q_lock 保护；权威数据在状态机，
-     *      变化经 eventhub SYS_MODE_CHANGED / SYS_CFG_CHANGED 发布给 UI） ---- */
-    int work_mode;                       /* thumcam_work_mode_e */
-    int cfg_values[EVENTHUB_CFG_ID_MAX]; /* EVENTHUB_CFG_* 配置项当前值 */
+    /* ---- 工作模式（q_lock 保护） ----
+     * 配置数据权威源已收编到 Param（Edvr.cfg 内存树），读写统一走
+     * SystemCtrl/param_apply（MSG_CFG_UPDATE → param_apply_set → SYS_CFG_CHANGED 回执），
+     * 此处不再保留 cfg_values 第二事实源（防漂移） */
+    int work_mode; /* thumcam_work_mode_e */
 
     /* ---- 状态快照与通知（state_lock 保护 user_cb；两个快照用原子读写） ---- */
     pthread_mutex_t state_lock;
@@ -84,6 +94,12 @@ hsm_t *hsm_page_back_target(intptr_t param);
  * 屏保不是状态而是信号——screen_off 标志 + 背光单点，业务状态不跳转。
  * 背光统一由 hsm_update_backlight() 判定：screen_off 或处于 SYS_SLEEP/POWER_OFF 时灭。 */
 void hsm_set_screen_off(bool off); /* 设置屏保信号并刷新背光（派发线程上下文调用） */
+
+/* 读取值拷贝事件携带的 int 参数（PostEvent(sig,&v,sizeof(v)：param 指向 int，仅本次派发有效） */
+static inline int hsm_int_param(const void *param)
+{
+    return (param != NULL) ? *(const int *)param : -1;
+}
 void hsm_update_backlight(void);   /* 按 screen_off + 当前状态重算背光（状态 ENTRY/EXIT 调用） */
 
 #endif /* __THUMCAM_HSM_INTERNAL_H__ */

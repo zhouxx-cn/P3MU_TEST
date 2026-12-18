@@ -36,15 +36,16 @@ extern "C"
 #endif
 
 /* ============================ 模块号 ============================ */
-#define EVENTHUB_MODULE_SYS     (0x01)
-#define EVENTHUB_MODULE_KEY     (0x02)
-#define EVENTHUB_MODULE_MEDIA   (0x03)
+#define EVENTHUB_MODULE_SYS (0x01)
+#define EVENTHUB_MODULE_KEY (0x02)
+#define EVENTHUB_MODULE_MEDIA (0x03)
 #define EVENTHUB_MODULE_STORAGE (0x04)
-#define EVENTHUB_MODULE_NET     (0x05)
-#define EVENTHUB_MODULE_UI      (0x06)
-#define EVENTHUB_MODULE_DEVICE  (0x07)
-#define EVENTHUB_MODULE_USH     (0x08)
-#define EVENTHUB_MODULE_SDKHI   (0x14) /* 海思 SDK 组件域（透传，不做业务拆分；仅文档用途，
+#define EVENTHUB_MODULE_NET (0x05)
+#define EVENTHUB_MODULE_UI (0x06)
+#define EVENTHUB_MODULE_DEVICE (0x07)
+#define EVENTHUB_MODULE_USH (0x08)
+#define EVENTHUB_MODULE_SDKHI                                                                                          \
+    (0x14) /* 海思 SDK 组件域（透传，不做业务拆分；仅文档用途，
                                         * SDK 事件 ID 直接引用 SDK 头文件枚举，不经本宏组合） */
 
 /* ============================ 系统 / 电源 ============================ */
@@ -62,6 +63,10 @@ extern "C"
 #define EVENTHUB_EV_SYS_SCREENSAVER_EXIT EVENTHUB_EVENT_ID(EVENTHUB_MODULE_SYS, 0x0006)
 /** 自动关机 */
 #define EVENTHUB_EV_SYS_AUTO_POWEROFF EVENTHUB_EVENT_ID(EVENTHUB_MODULE_SYS, 0x0007)
+/** SD 卡格式化完成（arg1 = 0 成功 / 负数失败码，慢任务线程发布） */
+#define EVENTHUB_EV_SYS_FORMAT_DONE EVENTHUB_EVENT_ID(EVENTHUB_MODULE_SYS, 0x000E)
+/** 恢复出厂完成（arg1 = 0 成功 / 负数失败码，慢任务线程发布） */
+#define EVENTHUB_EV_SYS_FACTORY_DONE EVENTHUB_EVENT_ID(EVENTHUB_MODULE_SYS, 0x000F)
 /** 低电告警（arg1 = 电量百分比） */
 #define EVENTHUB_EV_SYS_BATTERY_LOW EVENTHUB_EVENT_ID(EVENTHUB_MODULE_SYS, 0x0008)
 /** 过温告警（arg1 = 温度值，单位摄氏度） */
@@ -70,7 +75,8 @@ extern "C"
 #define EVENTHUB_EV_SYS_STATE_CHANGED EVENTHUB_EVENT_ID(EVENTHUB_MODULE_SYS, 0x000A)
 /** 工作模式变化（arg1 = EVENTHUB_WORK_MODE_*，由状态机发布） */
 #define EVENTHUB_EV_SYS_MODE_CHANGED EVENTHUB_EVENT_ID(EVENTHUB_MODULE_SYS, 0x000B)
-/** 配置项变化（arg1 = EVENTHUB_CFG_ID_*，arg2 = 新值，由状态机发布） */
+/** 配置项变化（arg1 = CFG_ID_ID_*（定义见 SystemCtrl/param_apply.h），
+ *  arg2 = 生效状态，由状态机发布） */
 #define EVENTHUB_EV_SYS_CFG_CHANGED EVENTHUB_EVENT_ID(EVENTHUB_MODULE_SYS, 0x000C)
 /** 意图被状态机拒绝（arg1 = 被拒绝的 USH 事件 ID，payload = 原因字符串） */
 #define EVENTHUB_EV_SYS_OP_REJECTED EVENTHUB_EVENT_ID(EVENTHUB_MODULE_SYS, 0x000D)
@@ -82,38 +88,24 @@ extern "C"
 #define EVENTHUB_EV_KEY_RELEASED EVENTHUB_EVENT_ID(EVENTHUB_MODULE_KEY, 0x0002)
 
 /* 按键码（3 键样机 + 预留电源键；与 UI 的 ui_key_code_t 数值对齐） */
-#define EVENTHUB_KEY_UP    (0) /* 上：焦点上移 / 切模式 */
-#define EVENTHUB_KEY_DOWN  (1) /* 下：焦点下移 / 切模式 */
-#define EVENTHUB_KEY_OK    (2) /* 确认：快门 / 进入 */
+#define EVENTHUB_KEY_UP (0)    /* 上：焦点上移 / 切模式 */
+#define EVENTHUB_KEY_DOWN (1)  /* 下：焦点下移 / 切模式 */
+#define EVENTHUB_KEY_OK (2)    /* 确认：快门 / 进入 */
 #define EVENTHUB_KEY_POWER (3) /* 电源键（预留）：短按亮熄屏 / 长按关机 */
 
 /* 工作模式（USH_MODE_SELECT arg1 / SYS_MODE_CHANGED arg1；
  * 与 UI 的 ui_work_mode_t、状态机的 thumcam_work_mode_e 数值严格对齐） */
-#define EVENTHUB_WORK_MODE_RECORD    (0)
-#define EVENTHUB_WORK_MODE_PHOTO     (1)
+#define EVENTHUB_WORK_MODE_RECORD (0)
+#define EVENTHUB_WORK_MODE_PHOTO (1)
 #define EVENTHUB_WORK_MODE_TIMELAPSE (2)
-#define EVENTHUB_WORK_MODE_SLOW      (3)
-#define EVENTHUB_WORK_MODE_PLAYBACK  (4)
-#define EVENTHUB_WORK_MODE_SETTING   (5)
+#define EVENTHUB_WORK_MODE_SLOW (3)
+#define EVENTHUB_WORK_MODE_PLAYBACK (4)
+#define EVENTHUB_WORK_MODE_SETTING (5)
 
 /* USB 工作模式（USH_USB_MODE_SELECT arg1） */
-#define EVENTHUB_USB_MODE_CHG_ONLY    (0)
-#define EVENTHUB_USB_MODE_UVC         (1)
+#define EVENTHUB_USB_MODE_CHG_ONLY (0)
+#define EVENTHUB_USB_MODE_UVC (1)
 #define EVENTHUB_USB_MODE_MASS_STORAGE (2)
-
-/* 配置项 ID（USH_CFG_UPDATE arg1 / SYS_CFG_CHANGED arg1；与设置页字段对齐） */
-#define EVENTHUB_CFG_RESOLUTION    (0) /* 0=2304x1296 1=1080P 2=720P */
-#define EVENTHUB_CFG_LOOP_RECORD   (1) /* 0/1 */
-#define EVENTHUB_CFG_WDR           (2) /* 0/1 */
-#define EVENTHUB_CFG_FLIP          (3) /* 0 关 / 1 垂直翻转 / 2 水平翻转 / 3 180 */
-#define EVENTHUB_CFG_IR_NIGHT      (4) /* 0 自动 / 1 常开 / 2 关 */
-#define EVENTHUB_CFG_AUDIO         (5) /* 0/1 */
-#define EVENTHUB_CFG_WATERMARK     (6) /* 0/1 */
-#define EVENTHUB_CFG_WIFI_ON       (7) /* 0/1 */
-#define EVENTHUB_CFG_LANGUAGE      (8) /* 0..语言数-1，与 ui_lang_id_t 对齐 */
-#define EVENTHUB_CFG_SAVER_TIMEOUT (9) /* 屏保超时秒数，0 关闭 */
-#define EVENTHUB_CFG_AUTO_POWEROFF (10) /* 自动关机超时秒数，0 关闭 */
-#define EVENTHUB_CFG_ID_MAX        (11)
 
 /* ============================ 媒体 ============================ */
 /** 开始录像（arg1 = 录像模式：0 普通 / 1 延时 / 2 慢动作） */
@@ -132,17 +124,17 @@ extern "C"
 #define EVENTHUB_EV_MEDIA_PLAYBACK_STOP EVENTHUB_EVENT_ID(EVENTHUB_MODULE_MEDIA, 0x0007)
 
 /* 录像模式 */
-#define EVENTHUB_REC_MODE_NORMAL    (0)
+#define EVENTHUB_REC_MODE_NORMAL (0)
 #define EVENTHUB_REC_MODE_TIMELAPSE (1)
-#define EVENTHUB_REC_MODE_SLOW      (2)
+#define EVENTHUB_REC_MODE_SLOW (2)
 
 /** 文件信息负载（用于 REC_SEGMENT_DONE / PHOTO_DONE） */
 typedef struct
 {
-    char path[256];        /* 文件完整路径 */
-    uint32_t size;         /* 文件大小（字节） */
-    uint64_t duration_ms;  /* 时长（毫秒），照片为 0 */
-    uint32_t index;        /* 文件序号 */
+    char path[256];       /* 文件完整路径 */
+    uint32_t size;        /* 文件大小（字节） */
+    uint64_t duration_ms; /* 时长（毫秒），照片为 0 */
+    uint32_t index;       /* 文件序号 */
 } eventhub_file_info_t;
 
 /* ============================ 存储 ============================ */
@@ -214,8 +206,15 @@ typedef struct
 #define EVENTHUB_EV_USH_PB_DELETE EVENTHUB_EVENT_ID(EVENTHUB_MODULE_USH, 0x0019)
 /** USB 模式选择（arg1 = EVENTHUB_USB_MODE_*，USB 弹窗确认后发布） */
 #define EVENTHUB_EV_USH_USB_MODE_SELECT EVENTHUB_EVENT_ID(EVENTHUB_MODULE_USH, 0x0029)
-/** 配置更新（arg1 = EVENTHUB_CFG_ID_*，arg2 = 新值；全部配置类意图合并为此一条） */
+/** 配置更新（arg1 = CFG_ID_ID_*（见 SystemCtrl/param_apply.h），arg2 = 新值；
+ *  全部配置类意图合并为此一条） */
 #define EVENTHUB_EV_USH_CFG_UPDATE EVENTHUB_EVENT_ID(EVENTHUB_MODULE_USH, 0x0050)
+/** WiFi 开关（arg1 = 0 关 / 1 开；不走配置，即时生效，重启默认关闭） */
+#define EVENTHUB_EV_USH_WIFI_SWITCH EVENTHUB_EVENT_ID(EVENTHUB_MODULE_USH, 0x0051)
+/** 格式化 SD 卡（确认后发布；完成经 SYS_FORMAT_DONE 回执） */
+#define EVENTHUB_EV_USH_FORMAT_SD EVENTHUB_EVENT_ID(EVENTHUB_MODULE_USH, 0x0052)
+/** 恢复出厂设置（确认后发布；完成经 SYS_FACTORY_DONE 回执） */
+#define EVENTHUB_EV_USH_FACTORY_RESET EVENTHUB_EVENT_ID(EVENTHUB_MODULE_USH, 0x0053)
 /** 用户活动（不产生业务动作的交互，仅重置屏保/休眠/自动关机计时） */
 #define EVENTHUB_EV_USH_USER_ACTIVITY EVENTHUB_EVENT_ID(EVENTHUB_MODULE_USH, 0x0047)
 
@@ -248,35 +247,35 @@ typedef struct
  * 订阅方可继续使用 OT_EVENT_*，也可迁移为 EVENTHUB_EV_*。 */
 
 /* recordmng（module = 0x02） */
-#define EVENTHUB_EV_RECMNG_FILE_BEGIN          (0x10402000u)
-#define EVENTHUB_EV_RECMNG_FILE_END            (0x10402001u)
+#define EVENTHUB_EV_RECMNG_FILE_BEGIN (0x10402000u)
+#define EVENTHUB_EV_RECMNG_FILE_END (0x10402001u)
 #define EVENTHUB_EV_RECMNG_MANUAL_SPLIT_FILE_END (0x10402002u)
-#define EVENTHUB_EV_RECMNG_ERROR               (0x10402003u)
-#define EVENTHUB_EV_RECMNG_MUXER_CNT_CHANGE    (0x10402004u)
-#define EVENTHUB_EV_RECMNG_TASK_START          (0x10402005u)
-#define EVENTHUB_EV_RECMNG_TASK_STOP           (0x10402006u)
-#define EVENTHUB_EV_RECMNG_TASK_AUTO_STOP      (0x10402007u)
+#define EVENTHUB_EV_RECMNG_ERROR (0x10402003u)
+#define EVENTHUB_EV_RECMNG_MUXER_CNT_CHANGE (0x10402004u)
+#define EVENTHUB_EV_RECMNG_TASK_START (0x10402005u)
+#define EVENTHUB_EV_RECMNG_TASK_STOP (0x10402006u)
+#define EVENTHUB_EV_RECMNG_TASK_AUTO_STOP (0x10402007u)
 
 /* storagemng（module = 0x30） */
-#define EVENTHUB_EV_STORAGEMNG_DEV_UNPLUGED    (0x10430000u)
-#define EVENTHUB_EV_STORAGEMNG_DEV_CONNECTING  (0x10430001u)
-#define EVENTHUB_EV_STORAGEMNG_DEV_ERROR       (0x10430002u)
+#define EVENTHUB_EV_STORAGEMNG_DEV_UNPLUGED (0x10430000u)
+#define EVENTHUB_EV_STORAGEMNG_DEV_CONNECTING (0x10430001u)
+#define EVENTHUB_EV_STORAGEMNG_DEV_ERROR (0x10430002u)
 #define EVENTHUB_EV_STORAGEMNG_DEV_CONNECT_FAILED (0x10430003u)
-#define EVENTHUB_EV_STORAGEMNG_FS_CHECKING     (0x10430004u)
+#define EVENTHUB_EV_STORAGEMNG_FS_CHECKING (0x10430004u)
 #define EVENTHUB_EV_STORAGEMNG_FS_CHECK_FAILED (0x10430005u)
-#define EVENTHUB_EV_STORAGEMNG_FS_EXCEPTION    (0x10430006u)
-#define EVENTHUB_EV_STORAGEMNG_MOUNTED         (0x10430007u)
-#define EVENTHUB_EV_STORAGEMNG_MOUNT_FAILED    (0x10430008u)
+#define EVENTHUB_EV_STORAGEMNG_FS_EXCEPTION (0x10430006u)
+#define EVENTHUB_EV_STORAGEMNG_MOUNTED (0x10430007u)
+#define EVENTHUB_EV_STORAGEMNG_MOUNT_FAILED (0x10430008u)
 
 /* filemng（module = 0x04） */
-#define EVENTHUB_EV_FILEMNG_SCAN_COMPLETED     (0x10404000u)
-#define EVENTHUB_EV_FILEMNG_SCAN_FAIL          (0x10404001u)
-#define EVENTHUB_EV_FILEMNG_SPACE_FULL         (0x10404002u)
-#define EVENTHUB_EV_FILEMNG_SPACE_ENOUGH       (0x10404003u)
-#define EVENTHUB_EV_FILEMNG_REPAIR_BEGIN       (0x10404004u)
-#define EVENTHUB_EV_FILEMNG_REPAIR_END         (0x10404005u)
-#define EVENTHUB_EV_FILEMNG_REPAIR_FAILED      (0x10404006u)
-#define EVENTHUB_EV_FILEMNG_UNIDENTIFICATION   (0x10404007u)
+#define EVENTHUB_EV_FILEMNG_SCAN_COMPLETED (0x10404000u)
+#define EVENTHUB_EV_FILEMNG_SCAN_FAIL (0x10404001u)
+#define EVENTHUB_EV_FILEMNG_SPACE_FULL (0x10404002u)
+#define EVENTHUB_EV_FILEMNG_SPACE_ENOUGH (0x10404003u)
+#define EVENTHUB_EV_FILEMNG_REPAIR_BEGIN (0x10404004u)
+#define EVENTHUB_EV_FILEMNG_REPAIR_END (0x10404005u)
+#define EVENTHUB_EV_FILEMNG_REPAIR_FAILED (0x10404006u)
+#define EVENTHUB_EV_FILEMNG_UNIDENTIFICATION (0x10404007u)
 
 #ifdef __cplusplus
 }

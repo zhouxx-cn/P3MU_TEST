@@ -11,46 +11,41 @@
 #include "eventhub_events.h"
 #include "sysctrl_ui.h"
 #include "system_ctrl.h"
+#include "param_apply.h"
+#include "net_api.h"
+#include "storage_ctrl.h"
+#include "param_api.h"
+#include "global_filepath.h"
+#include "rec_ctrl.h"
 
-/* ==================================================================================
- * 辅助函数（仅本文件使用，均在派发线程上下文调用）
- * ================================================================================== */
-
-/* 处理 MSG_CFG_UPDATE：写内存配置，屏保/自动关机超时立即生效（只改内存不碰硬件） */
+/* 处理 MSG_CFG_UPDATE：全流程在 param_apply 门面内，本函数只做解析与回执发布 */
 static void handle_cfg_update(void *param)
 {
-    int cfg_id = (int)(((uintptr_t)param >> 16) & 0xFFFFu);
-    int value = (int)((uintptr_t)param & 0xFFFFu);
+    const cfg_msg_t *msg = (const cfg_msg_t *)param;
+    int rc;
+    int eff;
+    int32_t err = 0;
 
-    if (cfg_id < 0 || cfg_id >= EVENTHUB_CFG_ID_MAX)
+    if (msg == NULL)
     {
-        HSM_WARN("cfg_update: bad cfg_id %d", cfg_id);
+        HSM_WARN("cfg_update: empty payload");
         return;
     }
 
-    pthread_mutex_lock(&g_hfsm.q_lock);
-    g_hfsm.cfg_values[cfg_id] = value;
-    pthread_mutex_unlock(&g_hfsm.q_lock);
-    HSM_INFO("cfg[%d] = %d", cfg_id, value);
-
-    /* 超时类配置立即生效（秒 → 毫秒；休眠超时暂无 UI 配置项，保持原值） */
-    if (cfg_id == EVENTHUB_CFG_SAVER_TIMEOUT || cfg_id == EVENTHUB_CFG_AUTO_POWEROFF)
+    rc = param_apply_set(msg->cfg_id, &msg->value);
+    if (rc < 0)
     {
-        int saver_ms, sleep_ms, autooff_ms;
-        ThumCam_HSM_GetTimeouts(&saver_ms, &sleep_ms, &autooff_ms);
-        if (cfg_id == EVENTHUB_CFG_SAVER_TIMEOUT)
-        {
-            saver_ms = value * 1000;
-        }
-        else
-        {
-            autooff_ms = value * 1000;
-        }
-        ThumCam_HSM_SetTimeouts(saver_ms, sleep_ms, autooff_ms);
+        eff = PARAM_APPLY_EFF_REJECTED; /* 拒绝：错误码经回执 payload 携带（4 字节） */
+        err = (int32_t)rc;
+        HSM_WARN("cfg %d rejected: rc=%d", msg->cfg_id, rc);
+        (void)eventhub_publish_simple(EVENTHUB_EV_SYS_CFG_CHANGED, msg->cfg_id, eff, &err, sizeof(err));
+        return;
     }
 
-    /* 回执：UI 设置页/状态栏按需刷新 */
-    (void)eventhub_publish_simple(EVENTHUB_EV_SYS_CFG_CHANGED, cfg_id, value, NULL, 0);
+    eff = rc; /* PA_OK=已生效 / PA_PENDING=下次录像生效 */
+    HSM_INFO("cfg %d applied, eff=%d", msg->cfg_id, eff);
+    /* 回执：UI 设置页/状态栏按需刷新（当前值经 ThumCam_HSM_GetConfig 读取） */
+    (void)eventhub_publish_simple(EVENTHUB_EV_SYS_CFG_CHANGED, msg->cfg_id, eff, NULL, 0);
 }
 
 /* ==================================================================================
@@ -67,6 +62,10 @@ static HSM_RET_T power_off_state_func(hsm_obj_t *me, hsm_event_t *e)
         hsm_set_screen_off(false);    /* 清掉残留屏保信号（值未变时为幂等空操作） */
         hsm_update_backlight();       /* 背光单点含 POWER_OFF → 灭 */
         HSM_INFO("POWER_OFF enter: system power off");
+        return HSM_HANDLED();
+
+    case HSM_INIT_SIG:
+        /* 叶子态无初始子态，静默忽略引擎初始化询问（否则落 default 刷告警） */
         return HSM_HANDLED();
 
     case HSM_EXIT_SIG:
@@ -165,24 +164,24 @@ static HSM_RET_T working_state_func(hsm_obj_t *me, hsm_event_t *e)
     case MSG_SD_REMOVE:
         /* SD 拔出：录像家族自身会先收到（其父态未拦截则到此），
              * 统一停录像/弹窗/落录像域待机；其他状态弹窗提示后停留原状态 */
-        HSM_INFO("WORKING: sd removed, popup warn");
+        HSM_INFO("WORKING: sd removed, popup warn\n");
         return HSM_TRAN(&rec_group_state);
 
     case MSG_USB_INSERT:
         /* USB 插入：停止当前业务（录像则停录）后切 USB_GROUP。
              * 本兜底让"非预览态插 USB"在任意子状态下都生效：
              * 跳转时源业务状态链的 EXIT 会被执行，业务层在 EXIT 里停录/停拍。 */
-        HSM_INFO("WORKING: usb insert, stop current business");
+        HSM_INFO("WORKING: usb insert, stop current business\n");
         return HSM_TRAN(&usb_group_state);
 
     case MSG_BAT_LOW:
         /* TODO(业务层): 弹低电提示；业务层监测到临界电量再投关机事件 */
-        HSM_INFO("WORKING: battery low, popup warn");
+        HSM_INFO("WORKING: battery low, popup warn\n");
         return HSM_HANDLED();
 
     case MSG_OVER_TEMP:
         /* TODO(业务层): 停止编码并弹过热提示；严重过热由业务投递关机 */
-        HSM_INFO("WORKING: over temperature, stop encode");
+        HSM_INFO("WORKING: over temperature, stop encode\n");
         return HSM_HANDLED();
 
     case MSG_KEY_POWER_LONG:
@@ -203,6 +202,28 @@ static HSM_RET_T working_state_func(hsm_obj_t *me, hsm_event_t *e)
     case MSG_CFG_UPDATE:
         /* 配置类意图统一在此处理（任意 WORKING 子状态生效） */
         handle_cfg_update(e->param);
+        return HSM_HANDLED();
+
+    case MSG_WIFI_SWITCH:
+    {
+        /* WiFi 开关：不走配置，即时生效（重启默认关闭） */
+        int v = (e->param != NULL) ? *(const int *)e->param : -1;
+        if (v == 0 || v == 1)
+        {
+            if (net_set_ap_switch(v) != 0)
+            {
+                HSM_WARN("wifi switch -> %d failed", v);
+            }
+        }
+        return HSM_HANDLED();
+    }
+
+    case MSG_FORMAT_SD:
+        HSM_WARN("format sd!\n");
+        return HSM_HANDLED();
+
+    case MSG_FACTORY_RESET:
+        HSM_WARN("factory reset!\n");
         return HSM_HANDLED();
 
     case MSG_AUTO_POWEROFF:

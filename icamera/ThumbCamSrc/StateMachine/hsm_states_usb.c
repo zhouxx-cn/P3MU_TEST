@@ -32,7 +32,7 @@ static HSM_RET_T usb_group_state_func(hsm_obj_t *me, hsm_event_t *e)
         return HSM_HANDLED();
 
     case MSG_USB_MODE_SELECT:
-        switch ((intptr_t)e->param)
+        switch (hsm_int_param(e->param))
         {
         case THUMCAM_USB_UVC:
             return HSM_TRAN(&usb_uvc_state);

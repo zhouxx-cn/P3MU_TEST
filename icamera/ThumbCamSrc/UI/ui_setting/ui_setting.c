@@ -4,7 +4,7 @@
  *
  * @details
  *  列表项类型：
- *    - TOGGLE : 开关（循环录像/WDR/音频/水印/WiFi）
+ *    - TOGGLE : 开关（循环录像/音频/水印/WiFi）
  *    - CHOICE : 多选项循环切换（分辨率/翻转/红外）
  *    - ACTION : 动作（格式化/恢复出厂/WiFi 配网），危险动作走确认框
  *  OK：toggle 翻转 / choice 切下一个 / action 执行；普通项修改发布
@@ -20,6 +20,7 @@
 #include "ui_msgq.h"
 #include "ui_lang.h"
 #include "eventhub_events.h"
+#include "param_apply.h" /* CFG_ID_*：参数域 ID 权威定义 */
 #include <stdio.h>
 
 static ui_page_t s_page;
@@ -54,15 +55,10 @@ typedef struct
 } setting_item_t;
 
 static const char *res_choices[] = {"2304x1296", "1920x1080", "1280x720"};
-static const ui_str_id_t flip_choices[] = {UI_STR_DISABLED, UI_STR_FLIP_V, UI_STR_FLIP_H, UI_STR_FLIP_180};
-static const ui_str_id_t ir_choices[] = {UI_STR_IR_AUTO, UI_STR_IR_ALWAYS, UI_STR_DISABLED};
 
 static setting_item_t s_items[] = {
     {UI_STR_RESOLUTION, ITEM_CHOICE, &s_cfg.resolution, NULL, 3, 0},
     {UI_STR_LOOP_RECORD, ITEM_TOGGLE, &s_cfg.loop_record, NULL, 0, 0},
-    {UI_STR_WDR, ITEM_TOGGLE, &s_cfg.wdr, NULL, 0, 0},
-    {UI_STR_FLIP, ITEM_CHOICE, &s_cfg.flip, flip_choices, 4, 0},
-    {UI_STR_IR_NIGHT, ITEM_CHOICE, &s_cfg.ir, ir_choices, 3, 0},
     {UI_STR_MIC, ITEM_TOGGLE, &s_cfg.audio, NULL, 0, 0},
     {UI_STR_WATERMARK, ITEM_TOGGLE, &s_cfg.watermark, NULL, 0, 0},
     {UI_STR_WIFI, ITEM_TOGGLE, &s_cfg.wifi_on, NULL, 0, 0},
@@ -144,44 +140,28 @@ static void refresh_value(int i)
     }
 }
 
-/* 设置项字段 → eventhub 配置项 ID（USH_EV_USH_CFG_UPDATE 的 arg1） */
+/* 设置项字段 → 配置项 ID（USH_EV_USH_CFG_UPDATE 的 arg1） */
 static int cfg_id_of(const setting_item_t *it)
 {
     if (it->field == &s_cfg.resolution)
     {
-        return EVENTHUB_CFG_RESOLUTION;
+        return CFG_ID_RESOLUTION;
     }
     if (it->field == &s_cfg.loop_record)
     {
-        return EVENTHUB_CFG_LOOP_RECORD;
-    }
-    if (it->field == &s_cfg.wdr)
-    {
-        return EVENTHUB_CFG_WDR;
-    }
-    if (it->field == &s_cfg.flip)
-    {
-        return EVENTHUB_CFG_FLIP;
-    }
-    if (it->field == &s_cfg.ir)
-    {
-        return EVENTHUB_CFG_IR_NIGHT;
+        return CFG_ID_LOOP_RECORD;
     }
     if (it->field == &s_cfg.audio)
     {
-        return EVENTHUB_CFG_AUDIO;
+        return CFG_ID_AUDIO;
     }
     if (it->field == &s_cfg.watermark)
     {
-        return EVENTHUB_CFG_WATERMARK;
-    }
-    if (it->field == &s_cfg.wifi_on)
-    {
-        return EVENTHUB_CFG_WIFI_ON;
+        return CFG_ID_WATERMARK;
     }
     if (it->field == &s_cfg.language)
     {
-        return EVENTHUB_CFG_LANGUAGE;
+        return CFG_ID_LANGUAGE;
     }
     return -1;
 }
@@ -193,10 +173,7 @@ static void on_format_confirm(int ok, void *user)
     if (!ok)
         return;
     ui_popup_busy_show(ui_lang_tr(UI_STR_FORMATTING));
-    if (s_ops.format_storage)
-        s_ops.format_storage();
-    ui_popup_busy_hide();
-    ui_popup_toast(ui_lang_tr(UI_STR_FORMAT_DONE), 1200);
+    ui_cam_intent_format_sd();
 }
 
 static void on_factory_confirm(int ok, void *user)
@@ -204,9 +181,10 @@ static void on_factory_confirm(int ok, void *user)
     UI_UNUSED(user);
     if (!ok)
         return;
-    if (s_ops.factory_reset)
-        s_ops.factory_reset();
-    /* 恢复默认值并刷新界面 */
+
+    ui_popup_busy_show(ui_lang_tr(UI_STR_PROCESSING));
+    ui_cam_intent_factory_reset();
+    /* 本地 UI 先恢复默认显示（真实配置以恢复出厂完成后的 param 为准） */
     memset(&s_cfg, 0, sizeof(s_cfg));
     s_cfg.resolution = UI_RES_2304x1296;
     s_cfg.audio = 1;
@@ -215,7 +193,6 @@ static void on_factory_confirm(int ok, void *user)
     refresh_names();
     for (unsigned i = 0; i < UI_ARRAY_SIZE(s_items); i++)
         refresh_value(i);
-    ui_popup_toast(ui_lang_tr(UI_STR_FACTORY_DONE), 1200);
 }
 
 /* 执行动作项 */
@@ -250,6 +227,12 @@ static void row_activate(int i)
         uint8_t *f = (uint8_t *)it->field;
         *f = !*f;
         refresh_value(i);
+        /* WiFi 开关不走配置：独立意图即时生效（重启默认关闭） */
+        if (it->field == &s_cfg.wifi_on)
+        {
+            ui_cam_intent_wifi_switch(*f);
+            break;
+        }
         /* 发布配置意图：状态机是配置权威，落盘/生效由业务层完成 */
         ui_cam_intent_cfg_update(cfg_id_of(it), *f);
         /* 音频开关同步到状态栏（经消息队列，保持同一 UI 线程语义） */

@@ -27,6 +27,7 @@
 #include "thumcam_hsm.h"
 #include "eventhub.h"
 #include "eventhub_events.h"
+#include "param_apply.h"
 
 /* 定时器轮询 tick 周期（毫秒）：派发线程无事件时的最大等待时长 */
 #define HFSM_TICK_MS 200
@@ -44,12 +45,6 @@ thumcam_hfsm_t g_hfsm = {
     .autooff_ms = HFSM_DEFAULT_AUTOOFF_MS,
     .delay_photo_sec = HFSM_DEFAULT_DELAY_PHOTO_S,
     .work_mode = THUMCAM_MODE_RECORD,
-    .cfg_values =
-        {
-            [EVENTHUB_CFG_AUDIO] = 1,
-            [EVENTHUB_CFG_WATERMARK] = 1,
-            [EVENTHUB_CFG_SAVER_TIMEOUT] = HFSM_DEFAULT_SAVER_MS / 1000,
-        },
     .q_lock = PTHREAD_MUTEX_INITIALIZER,
     .state_lock = PTHREAD_MUTEX_INITIALIZER,
     /* q_cond / init_cond 在 ThumCam_HSM_Start 里用 CLOCK_MONOTONIC 条件变量属性
@@ -187,40 +182,61 @@ static bool is_screen_wake_event(int sig)
 }
 
 /* ==================================================================================
- * 消息队列（多生产者单消费者，q_lock 全程保护）
+ * 消息队列（多生产者单消费者，q_lock 全程保护；负载值拷贝）
  * ================================================================================== */
-/* 核心 push：调用者必须已持有 q_lock（供定时器等已持锁路径复用，避免重入死锁） */
-static int queue_push_locked(int sig, void *param)
+/* 核心 push：调用者必须已持有 q_lock（供定时器路径复用）。
+ * payload 值拷贝进节点 buf——调用方返回后即可释放原缓冲。 */
+static int queue_push_locked(int sig, const void *payload, uint16_t len)
 {
+    hsm_queue_node_t *node;
+
     if (!g_hfsm.running)
     {
+        HSM_ERR("post msg %d failed: not running", sig);
         return -1; /* 已停止，拒绝投递 */
+    }
+    if ((payload == NULL) && (len > 0))
+    {
+        HSM_ERR("post msg %d failed: payload NULL but len=%u", sig, len);
+        return -1; /* 参数非法 */
+    }
+    if (len > HSM_MSG_PAYLOAD_MAX)
+    {
+        HSM_ERR("post msg %d failed: len %u > %d", sig, len, HSM_MSG_PAYLOAD_MAX);
+        return -1; /* 负载超限 */
     }
     if (g_hfsm.q_count >= HFSM_QUEUE_DEPTH)
     {
         HSM_ERR("queue full, drop msg %d", sig);
         return -1; /* 队列满，丢弃 */
     }
-    g_hfsm.queue[g_hfsm.q_tail].sig = sig;
-    g_hfsm.queue[g_hfsm.q_tail].param = param;
+    node = &g_hfsm.queue[g_hfsm.q_tail];
+    node->sig = (HSM_SIG_T)sig;
+    node->len = len;
+    if (len > 0)
+    {
+        memcpy(node->buf, payload, len);
+    }
+    memset(node->buf + len, 0, (size_t)(HSM_MSG_PAYLOAD_MAX - len)); /* 尾部清零：字符串负载天然 NUL 收尾 */
     g_hfsm.q_tail = (g_hfsm.q_tail + 1) % HFSM_QUEUE_DEPTH;
     g_hfsm.q_count++;
     pthread_cond_signal(&g_hfsm.q_cond);
     return 0;
 }
 
-static int queue_push(int sig, void *param)
+static int queue_push(int sig, const void *payload, uint16_t len)
 {
     int ret;
 
     pthread_mutex_lock(&g_hfsm.q_lock);
-    ret = queue_push_locked(sig, param);
+    ret = queue_push_locked(sig, payload, len);
     pthread_mutex_unlock(&g_hfsm.q_lock);
     return ret;
 }
 
-/* 带超时出队：有事件立即返回 1，超时返回 0 */
-static int queue_pop(hsm_event_t *out, int timeout_ms)
+/* 带超时出队：节点整块拷贝到派发线程栈上（出锁后派发，栈上 buf 生命周期覆盖
+ * 整次 hsm_dispatch），有事件立即返回 1，超时返回 0 */
+static int queue_pop(hsm_queue_node_t *out, int timeout_ms)
 {
     struct timespec ts;
     int ret = 0;
@@ -266,7 +282,7 @@ static void timer_check_locked(void)
     if (g_hfsm.saver_ms > 0 && now >= g_hfsm.next_saver_ms)
     {
         g_hfsm.next_saver_ms = now + g_hfsm.saver_ms;
-        (void)queue_push_locked(MSG_SAVER_TIMEOUT, NULL);
+        (void)queue_push_locked(MSG_SAVER_TIMEOUT, NULL, 0);
     }
 
     /* 休眠超时：非工作状态响应（停组待机/拍照模式页/设置页 → SYS_SLEEP）；
@@ -274,14 +290,14 @@ static void timer_check_locked(void)
     if (g_hfsm.sleep_ms > 0 && now >= g_hfsm.next_sleep_ms)
     {
         g_hfsm.next_sleep_ms = now + g_hfsm.sleep_ms;
-        (void)queue_push_locked(MSG_SLEEP_TIMEOUT, NULL);
+        (void)queue_push_locked(MSG_SLEEP_TIMEOUT, NULL, 0);
     }
 
     /* 自动关机超时 */
     if (g_hfsm.autooff_ms > 0 && now >= g_hfsm.next_autooff_ms)
     {
         g_hfsm.next_autooff_ms = now + g_hfsm.autooff_ms;
-        (void)queue_push_locked(MSG_AUTO_POWEROFF, NULL);
+        (void)queue_push_locked(MSG_AUTO_POWEROFF, NULL, 0);
     }
 
     /* 倒计时拍照 tick：仅在倒计时拍照状态下周期投递 */
@@ -290,7 +306,7 @@ static void timer_check_locked(void)
         g_hfsm.last_tick_ms = now;
         if (hsm_state_load() == &photo_delay_state)
         {
-            (void)queue_push_locked(MSG_DELAY_PHOTO_TICK, NULL);
+            (void)queue_push_locked(MSG_DELAY_PHOTO_TICK, NULL, 0);
         }
     }
 }
@@ -312,6 +328,7 @@ static void *hfsm_thread_loop(void *arg)
 {
     UNUSED(arg);
     PRT_TID_NAME("hfsm_thread_loop");
+    hsm_queue_node_t node;
     hsm_event_t e;
 
     /* 状态机初始化放在派发线程内完成：保证所有 ENTRY/EXIT 都在派发线程上下文，
@@ -326,9 +343,13 @@ static void *hfsm_thread_loop(void *arg)
 
     while (g_hfsm.running)
     {
-        if (queue_pop(&e, HFSM_TICK_MS) == 1)
+        if (queue_pop(&node, HFSM_TICK_MS) == 1)
         {
             const hsm_t *before = g_hfsm.super.current;
+
+            /* param 指向栈上 node.buf，生命周期覆盖整次派发；留存必须当场拷贝 */
+            e.sig = node.sig;
+            e.param = (node.len > 0) ? node.buf : NULL;
 
             /* 用户活动事件：先重置定时器再派发 */
             if (is_user_activity(e.sig))
@@ -453,9 +474,9 @@ void ThumCam_HSM_Stop(void)
     pthread_mutex_unlock(&g_hfsm.q_lock);
 }
 
-int ThumCam_HSM_PostEvent(int sig, void *param)
+int ThumCam_HSM_PostEvent(int sig, const void *payload, uint16_t len)
 {
-    return queue_push(sig, param);
+    return queue_push(sig, payload, len);
 }
 
 void ThumCam_HSM_NotifyActivity(void)
@@ -495,16 +516,8 @@ void ThumCam_HSM_GetTimeouts(int *saver_ms, int *sleep_ms, int *autooff_ms)
 
 int ThumCam_HSM_GetConfig(int cfg_id)
 {
-    int value = 0;
-
-    if (cfg_id < 0 || cfg_id >= EVENTHUB_CFG_ID_MAX)
-    {
-        return 0;
-    }
-    pthread_mutex_lock(&g_hfsm.q_lock);
-    value = g_hfsm.cfg_values[cfg_id];
-    pthread_mutex_unlock(&g_hfsm.q_lock);
-    return value;
+    /* 配置权威源在 Param（Edvr.cfg 内存树），统一转发 param_apply 读出口 */
+    return param_apply_get_int(cfg_id);
 }
 
 void ThumCam_HSM_SetDelayPhotoSeconds(int seconds)
@@ -563,11 +576,7 @@ bool ThumCam_HSM_IsScreenOff(void)
 /* 工作模式名（下标与 thumcam_work_mode_e 对齐） */
 static const char *const s_dump_mode_names[] = {"RECORD", "PHOTO", "TIMELAPSE", "SLOW", "PLAYBACK", "SETTING"};
 
-/* 配置项名（下标与 EVENTHUB_CFG_* 对齐） */
-static const char *const s_dump_cfg_names[] = {"RESOLUTION", "LOOP_RECORD",   "WDR",          "FLIP",
-                                               "IR_NIGHT",   "AUDIO",         "WATERMARK",    "WIFI_ON",
-                                               "LANGUAGE",   "SAVER_TIMEOUT", "AUTO_POWEROFF"};
-
+/* 配置项名（下标与 CFG_ID_* 对齐，经 param_apply 读取，权威源在 Param） */
 /* 安全追加字符串到行缓冲（无动态格式目标，规避截断告警） */
 static void dump_append(char *buf, size_t size, size_t *len, const char *txt)
 {
@@ -583,16 +592,6 @@ static void dump_append(char *buf, size_t size, size_t *len, const char *txt)
 }
 
 /* 追加 "名称=值" 项 */
-static void dump_append_kv(char *buf, size_t size, size_t *len, const char *name, int value)
-{
-    char tmp[16];
-
-    snprintf(tmp, sizeof(tmp), "%d", value); /* int 最长 11 字符，16 必容纳 */
-    dump_append(buf, size, len, name);
-    dump_append(buf, size, len, "=");
-    dump_append(buf, size, len, tmp);
-}
-
 /* 格式化输出一行：print 非空调用方格式化（如 RShell 控制台），否则走模块日志 */
 static void dump_line(thumcam_info_print_cb print, const char *fmt, ...)
 {
@@ -628,7 +627,6 @@ void ThumCam_HSM_DumpInfo(thumcam_info_print_cb print)
     unsigned i;
     bool started, running;
     int q_count, mode, saver_ms, sleep_ms, autooff_ms, delay_sec;
-    int cfg[EVENTHUB_CFG_ID_MAX];
     const hsm_t *leaf;
     bool screen_off;
 
@@ -642,7 +640,6 @@ void ThumCam_HSM_DumpInfo(thumcam_info_print_cb print)
     sleep_ms = g_hfsm.sleep_ms;
     autooff_ms = g_hfsm.autooff_ms;
     delay_sec = g_hfsm.delay_photo_sec;
-    memcpy(cfg, g_hfsm.cfg_values, sizeof(cfg));
     pthread_mutex_unlock(&g_hfsm.q_lock);
 
     /* 状态快照原子读（state_lock 仅保护 user_cb，快照统一走原子通路） */
@@ -670,14 +667,5 @@ void ThumCam_HSM_DumpInfo(thumcam_info_print_cb print)
               mode);
     dump_line(print, "timers(ms): saver=%d sleep=%d autooff=%d | delay_photo=%ds", saver_ms, sleep_ms, autooff_ms,
               delay_sec);
-
-    len = 0;
-    line[0] = '\0';
-    for (i = 0; i < EVENTHUB_CFG_ID_MAX; i++)
-    {
-        dump_append(line, sizeof(line), &len, (len > 0) ? " " : "");
-        dump_append_kv(line, sizeof(line), &len, s_dump_cfg_names[i], cfg[i]);
-    }
-    dump_line(print, "cfg: %s", line);
     dump_line(print, "==========================================");
 }

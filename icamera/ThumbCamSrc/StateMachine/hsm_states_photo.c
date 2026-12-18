@@ -45,9 +45,9 @@ static HSM_RET_T photo_group_state_func(hsm_obj_t *me, hsm_event_t *e)
             HSM_INFO("PHOTO_GROUP: photo_delay rejected while shooting");
             return hsm_reject(EVENTHUB_EV_USH_PHOTO_DELAY, "shooting");
         }
-        if ((intptr_t)e->param > 0)
+        if (hsm_int_param(e->param) > 0)
         {
-            ThumCam_HSM_SetDelayPhotoSeconds((int)(intptr_t)e->param);
+            ThumCam_HSM_SetDelayPhotoSeconds(hsm_int_param(e->param));
         }
         return HSM_TRAN(&photo_delay_state);
 
@@ -60,7 +60,8 @@ static HSM_RET_T photo_group_state_func(hsm_obj_t *me, hsm_event_t *e)
             HSM_INFO("PHOTO_GROUP: mode_select rejected while shooting");
             return hsm_reject(EVENTHUB_EV_USH_MODE_SELECT, "shooting");
         }
-        switch ((thumcam_work_mode_e)(intptr_t)e->param)
+        int sel_mode = hsm_int_param(e->param);
+        switch ((thumcam_work_mode_e)sel_mode)
         {
         case THUMCAM_MODE_PHOTO:
             /* 已在拍照组待机：只换工作模式角标 */
@@ -69,7 +70,7 @@ static HSM_RET_T photo_group_state_func(hsm_obj_t *me, hsm_event_t *e)
         case THUMCAM_MODE_RECORD:
         case THUMCAM_MODE_TIMELAPSE:
         case THUMCAM_MODE_SLOW:
-            hsm_set_work_mode((thumcam_work_mode_e)(intptr_t)e->param);
+            hsm_set_work_mode((thumcam_work_mode_e)sel_mode);
             return HSM_TRAN(&rec_group_state);
         case THUMCAM_MODE_PLAYBACK:
             hsm_set_work_mode(THUMCAM_MODE_PLAYBACK);
@@ -78,14 +79,14 @@ static HSM_RET_T photo_group_state_func(hsm_obj_t *me, hsm_event_t *e)
             hsm_set_work_mode(THUMCAM_MODE_SETTING);
             return HSM_TRAN(&setting_menu_state);
         default:
-            HSM_WARN("PHOTO_GROUP: bad mode %d", (int)(intptr_t)e->param);
+            HSM_WARN("PHOTO_GROUP: bad mode %d", sel_mode);
             return hsm_reject(EVENTHUB_EV_USH_MODE_SELECT, "bad mode");
         }
 
     case MSG_PAGE_BACK:
         /* 返回拍摄模式（param = UI 记录的进入前拍摄模式）：拍照→拍照组待机，
              * 录像族（普通/延时/慢动作）→录像组待机 */
-        return HSM_TRAN(hsm_page_back_target((intptr_t)e->param));
+        return HSM_TRAN(hsm_page_back_target(hsm_int_param(e->param)));
 
     case MSG_SD_REMOVE:
         /* 拍照依赖 SD 卡写文件：拔卡时交 SYS_WORKING 统一处理 */

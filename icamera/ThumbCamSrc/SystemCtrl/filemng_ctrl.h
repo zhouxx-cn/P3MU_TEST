@@ -71,6 +71,17 @@ void filemng_ctrl_list_files(int maxLines);
  */
 int filemng_ctrl_repair_now(void);
 
+/**
+ * @brief  循环覆盖删旧文件回调（recordmng 循环策略轮换时调用，其线程上下文）
+ * @param  filename 被覆盖的旧文件完整路径
+ * @return 0 成功，-1 失败（参数非法 / 删除失败）
+ * @note   直接移除文件并发布 FILE_LIST_CHANGED(1=删除)；DTCF 索引失配由
+ *         下次上电 Repair/GetFsInfo 兜底（回调热路径不做索引级操作）。
+ *         与 OT_RECMNG_DelFileCb（td_s32 (*)(const td_char *)）ABI 兼容，
+ *         rec_ctrl 侧显式转换后挂入 TaskAttr
+ */
+int filemng_ctrl_loop_del_cb(const char *filename);
+
 #ifdef __cplusplus
 }
 #endif

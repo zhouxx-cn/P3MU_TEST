@@ -15,6 +15,7 @@
 #include "thumcam_hsm.h"
 #include "eventhub.h"
 #include "eventhub_events.h"
+#include "param_apply.h" /* CFG_ID_ID_*：参数域 ID 权威定义 */
 #include <string.h>
 
 /* ---------------- 内部状态（仅 UI 线程访问） ---------------- */
@@ -102,6 +103,14 @@ static int biz_event_cb(const eventhub_event_t *event, void *user_data)
         biz_post(UI_BIZ_CFG, event->arg1, event->arg2);
         break;
 
+    case EVENTHUB_EV_SYS_FORMAT_DONE:
+        biz_post(UI_BIZ_FORMAT_DONE, event->arg1, 0);
+        break;
+
+    case EVENTHUB_EV_SYS_FACTORY_DONE:
+        biz_post(UI_BIZ_FACTORY_DONE, event->arg1, 0);
+        break;
+
     case EVENTHUB_EV_SYS_OP_REJECTED:
         biz_post(UI_BIZ_OP_REJECT, event->arg1, 0);
         break;
@@ -140,7 +149,7 @@ void ui_cam_init(void)
         EVENTHUB_EV_SYS_STATE_CHANGED, EVENTHUB_EV_SYS_MODE_CHANGED, EVENTHUB_EV_SYS_CFG_CHANGED,
         EVENTHUB_EV_SYS_OP_REJECTED,   EVENTHUB_EV_MEDIA_REC_START,  EVENTHUB_EV_MEDIA_REC_STOP,
         EVENTHUB_EV_SD_INSERT,         EVENTHUB_EV_SD_REMOVE,        EVENTHUB_EV_SD_FULL,
-        EVENTHUB_EV_SD_ERROR,
+        EVENTHUB_EV_SD_ERROR,          EVENTHUB_EV_SYS_FORMAT_DONE,  EVENTHUB_EV_SYS_FACTORY_DONE,
     };
     unsigned i;
     int ret;
@@ -256,11 +265,26 @@ int ui_cam_intent_usb_mode_select(int mode)
 
 int ui_cam_intent_cfg_update(int cfg_id, int value)
 {
-    if (cfg_id < 0 || cfg_id >= EVENTHUB_CFG_ID_MAX)
+    if (cfg_id < 0 || cfg_id >= CFG_ID_MAX)
     {
         return UI_ERR_PARAM;
     }
     return publish_ush(EVENTHUB_EV_USH_CFG_UPDATE, cfg_id, value);
+}
+
+int ui_cam_intent_wifi_switch(int on)
+{
+    return publish_ush(EVENTHUB_EV_USH_WIFI_SWITCH, on ? 1 : 0, 0);
+}
+
+int ui_cam_intent_format_sd(void)
+{
+    return publish_ush(EVENTHUB_EV_USH_FORMAT_SD, 0, 0);
+}
+
+int ui_cam_intent_factory_reset(void)
+{
+    return publish_ush(EVENTHUB_EV_USH_FACTORY_RESET, 0, 0);
 }
 
 /* ---------------- 状态查询 ---------------- */
@@ -346,6 +370,24 @@ void ui_cam_on_biz(const ui_evt_biz_t *biz)
         default:
             break;
         }
+        break;
+
+    case UI_BIZ_CFG:
+        /* 参数设置回执：拒绝时提示（生效状态 aux，详见 param_apply 回执语义） */
+        if (biz->aux == PARAM_APPLY_EFF_REJECTED)
+        {
+            ui_popup_toast(ui_lang_tr(UI_STR_CFG_FAIL), 1200);
+        }
+        break;
+
+    case UI_BIZ_FORMAT_DONE:
+        ui_popup_busy_hide();
+        ui_popup_toast(ui_lang_tr((biz->value == 0) ? UI_STR_FORMAT_DONE : UI_STR_CFG_FAIL), 1200);
+        break;
+
+    case UI_BIZ_FACTORY_DONE:
+        ui_popup_busy_hide();
+        ui_popup_toast(ui_lang_tr((biz->value == 0) ? UI_STR_FACTORY_DONE : UI_STR_CFG_FAIL), 1200);
         break;
 
     case UI_BIZ_OP_REJECT:

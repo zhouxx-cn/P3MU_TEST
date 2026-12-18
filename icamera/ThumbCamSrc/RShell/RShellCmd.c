@@ -30,6 +30,7 @@
 #include "storage_ctrl.h"
 #include "filemng_ctrl.h"
 #include "rec_ctrl.h"
+#include "param_apply.h" /* param_get/param_set/param_list：同一门面（§5.8）；CFG_ID_* */
 
 /**
  * @brief  RShell 调试命令：recstart —— 启动一段录像任务（阶段 2 链路验证入口）
@@ -245,13 +246,85 @@ void shell_cmd_hsminfo(int argc, char *argv[])
     ThumCam_HSM_DumpInfo(NULL);
 }
 
-const ShellCmdTblInfo sShellCmdTbl[] = {{"log_enable", shell_set_log_enable}, {"log_level", shell_set_log_level},
-                                        {"log_module", shell_set_log_module}, {"circleinfo", shell_cmd_circle_info},
-                                        {"netinfo", shell_cmd_netinfo},       {"apswitch", shell_cmd_apswitch},
-                                        {"blswitch", shell_cmd_blswitch},     {"hsminfo", shell_cmd_hsminfo},
-                                        {"sdformat", shell_cmd_sdformat},    {"recstart", shell_cmd_recstart},
-                                        {"recstop", shell_cmd_recstop},      {"filemng_ls", shell_cmd_filemng_ls},
-                                        {"filemng_repair", shell_cmd_filemng_repair}};
+/**
+ * @brief  RShell 调试命令：param_get <id> —— 读当前配置值（经 param_apply 门面）
+ */
+static void shell_cmd_param_get(int argc, char *argv[])
+{
+    int id = (argc >= 1) ? atoi(argv[0]) : -1;
+    param_value_t v;
+
+    if (id < 0 || id >= CFG_ID_MAX || param_apply_get(id, &v) != 0)
+    {
+        OPEN_LOG_E("param_get: bad id %d (0..%d)\n", id, CFG_ID_MAX - 1);
+        return;
+    }
+    OPEN_LOG_I("cfg[%d] = %d\n", id, v.v.i);
+}
+
+/**
+ * @brief  RShell 调试命令：param_set <id> <val> —— 写参数（与 UI 同一全流程：
+ *         校验/同值过滤/生效/回滚/落盘；录像中 C 类拒绝在此直接可见）。
+ *         仅调试用：生效函数在 RShell 线程执行，勿与 UI 设置并发压测
+ */
+static void shell_cmd_param_set(int argc, char *argv[])
+{
+    int id, val, rc;
+    param_value_t v;
+
+    if (argc < 2)
+    {
+        OPEN_LOG_E("usage: param_set <id 0..%d> <val>\n", CFG_ID_MAX - 1);
+        return;
+    }
+    id = atoi(argv[0]);
+    val = atoi(argv[1]);
+    v.type = PARAM_VALUE_INT;
+    v.v.i = val;
+    rc = param_apply_set(id, &v);
+    if (rc < 0)
+    {
+        OPEN_LOG_E("param_set cfg[%d]=%d rejected: %d\n", id, val, rc);
+        return;
+    }
+    OPEN_LOG_I("param_set cfg[%d]=%d ok, eff=%s\n", id, val, (rc == PA_PENDING) ? "pending-recstart" : "acted");
+}
+
+/**
+ * @brief  RShell 调试命令：param_list —— 打印分发表全部当前值（权威源 Param）
+ */
+static void shell_cmd_param_list(int argc, char *argv[])
+{
+    int i;
+
+    (void)argc;
+    (void)argv;
+    for (i = 0; i < CFG_ID_MAX; i++)
+    {
+        param_value_t v;
+        if (param_apply_get(i, &v) == 0)
+        {
+            OPEN_LOG_I("cfg[%2d] = %d\n", i, v.v.i);
+        }
+    }
+}
+
+const ShellCmdTblInfo sShellCmdTbl[] = {{"log_enable", shell_set_log_enable},
+                                        {"log_level", shell_set_log_level},
+                                        {"log_module", shell_set_log_module},
+                                        {"circleinfo", shell_cmd_circle_info},
+                                        {"netinfo", shell_cmd_netinfo},
+                                        {"apswitch", shell_cmd_apswitch},
+                                        {"blswitch", shell_cmd_blswitch},
+                                        {"hsminfo", shell_cmd_hsminfo},
+                                        {"sdformat", shell_cmd_sdformat},
+                                        {"recstart", shell_cmd_recstart},
+                                        {"recstop", shell_cmd_recstop},
+                                        {"filemng_ls", shell_cmd_filemng_ls},
+                                        {"filemng_repair", shell_cmd_filemng_repair},
+                                        {"param_get", shell_cmd_param_get},
+                                        {"param_set", shell_cmd_param_set},
+                                        {"param_list", shell_cmd_param_list}};
 
 void createShellCmdSymLink(void)
 {

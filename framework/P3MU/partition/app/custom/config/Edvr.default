@@ -1,28 +1,42 @@
 [system]
 dvr=idvr9000
 
-[XRS_VIDEO]
-MainWidth=2304
-MainHeight=1296
+[VIDEO]
+ResGear=0
 MainFps=30
+MainEncType=1
 MainBitrate=2048
 MainGop=60
-MainEncType=1
 SubWidth=240
 SubHeight=320
 
-[XRS_AUDIO]
+[AUDIO_IN]
 AudioType=0
 SampleRate=8000
+Enable=1
 Volume=90
 
-[XRS_SNAPSHOT]
+[AUDIO_OUT]
+Volume=90
+
+[SNAPSHOT]
 JpegQuality=90
 
-[XRS_OSD]
+[OSD]
 WatermarkEnable=0
 TimeStampEnable=1
 Watermark=
+
+[RECORD]
+LoopRecEnable=0
+SplitTimeSec=0
+PreRecEnable=0
+PreRecTimeSec=5
+
+[SYSTEM]
+Language=0
+SaverTimeoutSec=60
+AutoPoweroffSec=0
 
 [end]
 dvr=idvr9000

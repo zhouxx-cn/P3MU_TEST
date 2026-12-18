@@ -93,13 +93,14 @@ static HSM_RET_T rec_group_state_func(hsm_obj_t *me, hsm_event_t *e)
             HSM_WARN("REC_GROUP: mode_select rejected while recording");
             return hsm_reject(EVENTHUB_EV_USH_MODE_SELECT, "recording");
         }
-        switch ((thumcam_work_mode_e)(intptr_t)e->param)
+        int sel_mode = hsm_int_param(e->param);
+        switch ((thumcam_work_mode_e)sel_mode)
         {
         case THUMCAM_MODE_RECORD:
         case THUMCAM_MODE_TIMELAPSE:
         case THUMCAM_MODE_SLOW:
             /* 已在录像组待机：只换工作模式角标 */
-            hsm_set_work_mode((thumcam_work_mode_e)(intptr_t)e->param);
+            hsm_set_work_mode((thumcam_work_mode_e)sel_mode);
             return HSM_HANDLED();
         case THUMCAM_MODE_PHOTO:
             hsm_set_work_mode(THUMCAM_MODE_PHOTO);
@@ -111,7 +112,7 @@ static HSM_RET_T rec_group_state_func(hsm_obj_t *me, hsm_event_t *e)
             hsm_set_work_mode(THUMCAM_MODE_SETTING);
             return HSM_TRAN(&setting_menu_state);
         default:
-            HSM_WARN("REC_GROUP: bad mode %d", (int)(intptr_t)e->param);
+            HSM_WARN("REC_GROUP: bad mode %d", sel_mode);
             return hsm_reject(EVENTHUB_EV_USH_MODE_SELECT, "bad mode");
         }
 
@@ -120,7 +121,7 @@ static HSM_RET_T rec_group_state_func(hsm_obj_t *me, hsm_event_t *e)
         {
             return HSM_HANDLED();
         }
-        return HSM_TRAN(hsm_page_back_target((intptr_t)e->param));
+        return HSM_TRAN(hsm_page_back_target(hsm_int_param(e->param)));
 
     case MSG_PB_PREV: /* 录像中拒绝；停组态无回放业务，忽略 */
         return is_page ? HSM_HANDLED() : hsm_reject(EVENTHUB_EV_USH_PB_PREV, "recording");
@@ -144,9 +145,9 @@ static HSM_RET_T rec_group_state_func(hsm_obj_t *me, hsm_event_t *e)
             HSM_WARN("REC_GROUP: photo_delay rejected while recording");
             return hsm_reject(EVENTHUB_EV_USH_PHOTO_DELAY, "recording");
         }
-        if ((intptr_t)e->param > 0)
+        if (hsm_int_param(e->param) > 0)
         {
-            ThumCam_HSM_SetDelayPhotoSeconds((int)(intptr_t)e->param);
+            ThumCam_HSM_SetDelayPhotoSeconds(hsm_int_param(e->param));
         }
         hsm_set_work_mode(THUMCAM_MODE_PHOTO); /* 倒计时属拍照域 */
         return HSM_TRAN(&photo_delay_state);

@@ -24,6 +24,7 @@
 #include "eventhub.h"
 #include "eventhub_events.h"
 #include "thumcam_hsm.h"
+#include "param_apply.h" /* cfg_msg_t/param_value_t：MSG_CFG_UPDATE 值拷贝负载 */
 
 static eventhub_subscriber_t g_bridge_sub = EVENTHUB_SUB_INVALID;
 static int g_bridge_inited = 0;
@@ -38,60 +39,105 @@ static int bridge_event_cb(const eventhub_event_t *event, void *user_data)
 
     switch (event->event_id)
     {
-    /* ---- 用户意图（USH 域）：arg 直接映射为 MSG param ---- */
+    /* ---- 用户意图（USH 域）：整数 param 走值拷贝 ---- */
     case EVENTHUB_EV_USH_MODE_SELECT:
-        ThumCam_HSM_PostEvent(MSG_MODE_SELECT, (void *)(intptr_t)event->arg1);
+    {
+        int v = (int)event->arg1;
+        (void)ThumCam_HSM_PostEvent(MSG_MODE_SELECT, &v, sizeof(v));
         break;
+    }
     case EVENTHUB_EV_USH_PAGE_BACK:
-        ThumCam_HSM_PostEvent(MSG_PAGE_BACK, (void *)(intptr_t)event->arg1);
+    {
+        int v = (int)event->arg1;
+        (void)ThumCam_HSM_PostEvent(MSG_PAGE_BACK, &v, sizeof(v));
         break;
+    }
     case EVENTHUB_EV_USH_REC_START:
-        ThumCam_HSM_PostEvent(MSG_REC_START, (void *)(intptr_t)event->arg1);
+    {
+        int v = (int)event->arg1;
+        (void)ThumCam_HSM_PostEvent(MSG_REC_START, &v, sizeof(v));
         break;
+    }
     case EVENTHUB_EV_USH_REC_STOP:
-        ThumCam_HSM_PostEvent(MSG_REC_STOP, NULL);
+        (void)ThumCam_HSM_PostEvent(MSG_REC_STOP, NULL, 0);
         break;
     case EVENTHUB_EV_USH_PHOTO_SNAP:
-        ThumCam_HSM_PostEvent(MSG_PHOTO_SNAP, NULL);
+        (void)ThumCam_HSM_PostEvent(MSG_PHOTO_SNAP, NULL, 0);
         break;
     case EVENTHUB_EV_USH_PHOTO_DELAY:
-        ThumCam_HSM_PostEvent(MSG_PHOTO_DELAY, (void *)(intptr_t)event->arg1);
+    {
+        int v = (int)event->arg1;
+        (void)ThumCam_HSM_PostEvent(MSG_PHOTO_DELAY, &v, sizeof(v));
         break;
+    }
     case EVENTHUB_EV_USH_PHOTO_DELAY_CANCEL:
-        ThumCam_HSM_PostEvent(MSG_PHOTO_DELAY_CANCEL, NULL);
+        (void)ThumCam_HSM_PostEvent(MSG_PHOTO_DELAY_CANCEL, NULL, 0);
         break;
     case EVENTHUB_EV_USH_PB_PREV:
-        ThumCam_HSM_PostEvent(MSG_PB_PREV, NULL);
+        (void)ThumCam_HSM_PostEvent(MSG_PB_PREV, NULL, 0);
         break;
     case EVENTHUB_EV_USH_PB_NEXT:
-        ThumCam_HSM_PostEvent(MSG_PB_NEXT, NULL);
+        (void)ThumCam_HSM_PostEvent(MSG_PB_NEXT, NULL, 0);
         break;
     case EVENTHUB_EV_USH_PB_DELETE:
-        ThumCam_HSM_PostEvent(MSG_PB_DELETE, (void *)(intptr_t)event->arg1);
+    {
+        int v = (int)event->arg1;
+        (void)ThumCam_HSM_PostEvent(MSG_PB_DELETE, &v, sizeof(v));
         break;
+    }
     case EVENTHUB_EV_USH_USB_MODE_SELECT:
-        ThumCam_HSM_PostEvent(MSG_USB_MODE_SELECT, (void *)(intptr_t)event->arg1);
+    {
+        int v = (int)event->arg1;
+        (void)ThumCam_HSM_PostEvent(MSG_USB_MODE_SELECT, &v, sizeof(v));
         break;
+    }
     case EVENTHUB_EV_USH_CFG_UPDATE:
-        /* arg1 = cfg_id, arg2 = value，打包为 (cfg_id << 16) | value（见 thumcam_hsm.h） */
-        ThumCam_HSM_PostEvent(MSG_CFG_UPDATE, (void *)(intptr_t)((((uint32_t)event->arg1 & 0xFFFFu) << 16) |
-                                                                 ((uint32_t)event->arg2 & 0xFFFFu)));
+    {
+        /* arg1=cfg_id；标量值走 arg2，字符串/多字段走 payload，统一组 cfg_msg_t 入队 */
+        cfg_msg_t msg;
+        memset(&msg, 0, sizeof(msg));
+        msg.cfg_id = (int)event->arg1;
+        if ((event->payload_len > 0) && (event->payload_len <= sizeof(msg.value.v.s)))
+        {
+            msg.value.type = PARAM_VALUE_STR;
+            memcpy(msg.value.v.s, event->payload, event->payload_len);
+            msg.value.v.s[sizeof(msg.value.v.s) - 1] = '\0';
+        }
+        else
+        {
+            msg.value.type = PARAM_VALUE_INT;
+            msg.value.v.i = (int)event->arg2;
+        }
+        (void)ThumCam_HSM_PostEvent(MSG_CFG_UPDATE, &msg, sizeof(msg));
         break;
+    }
     case EVENTHUB_EV_USH_USER_ACTIVITY:
-        ThumCam_HSM_PostEvent(MSG_USER_ACTIVITY, NULL);
+        (void)ThumCam_HSM_PostEvent(MSG_USER_ACTIVITY, NULL, 0);
+        break;
+    case EVENTHUB_EV_USH_WIFI_SWITCH:
+    {
+        int v = (int)event->arg1;
+        (void)ThumCam_HSM_PostEvent(MSG_WIFI_SWITCH, &v, sizeof(v));
+        break;
+    }
+    case EVENTHUB_EV_USH_FORMAT_SD:
+        (void)ThumCam_HSM_PostEvent(MSG_FORMAT_SD, NULL, 0);
+        break;
+    case EVENTHUB_EV_USH_FACTORY_RESET:
+        (void)ThumCam_HSM_PostEvent(MSG_FACTORY_RESET, NULL, 0);
         break;
 
     /* ---- 原始按键（KEY 域）：电源键直通；其余键作为用户活动（唤醒源） ---- */
     case EVENTHUB_EV_KEY_PRESSED:
         if (event->arg1 == EVENTHUB_KEY_POWER)
         {
-            ThumCam_HSM_PostEvent((event->arg2 == 1) ? MSG_KEY_POWER_LONG : MSG_KEY_POWER_SHORT, NULL);
+            (void)ThumCam_HSM_PostEvent((event->arg2 == 1) ? MSG_KEY_POWER_LONG : MSG_KEY_POWER_SHORT, NULL, 0);
         }
         else
         {
             /* UP/DOWN/OK 等普通按键：不携带业务语义，仅重置计时并唤醒屏保/休眠。
              * 业务动作由 UI 消费按键后经 USH 域下发。 */
-            ThumCam_HSM_PostEvent(MSG_USER_ACTIVITY, NULL);
+            (void)ThumCam_HSM_PostEvent(MSG_USER_ACTIVITY, NULL, 0);
         }
         break;
     case EVENTHUB_EV_KEY_RELEASED:
@@ -100,27 +146,33 @@ static int bridge_event_cb(const eventhub_event_t *event, void *user_data)
 
     /* ---- 硬件 / 外设 ---- */
     case EVENTHUB_EV_USB_INSERT:
-        ThumCam_HSM_PostEvent(MSG_USB_INSERT, NULL);
+        (void)ThumCam_HSM_PostEvent(MSG_USB_INSERT, NULL, 0);
         break;
     case EVENTHUB_EV_USB_REMOVE:
-        ThumCam_HSM_PostEvent(MSG_USB_REMOVE, NULL);
+        (void)ThumCam_HSM_PostEvent(MSG_USB_REMOVE, NULL, 0);
         break;
     case EVENTHUB_EV_SD_REMOVE:
-        ThumCam_HSM_PostEvent(MSG_SD_REMOVE, NULL);
+        (void)ThumCam_HSM_PostEvent(MSG_SD_REMOVE, NULL, 0);
         break;
     case EVENTHUB_EV_SYS_BATTERY_LOW:
-        ThumCam_HSM_PostEvent(MSG_BAT_LOW, (void *)(intptr_t)event->arg1);
+    {
+        int v = (int)event->arg1;
+        (void)ThumCam_HSM_PostEvent(MSG_BAT_LOW, &v, sizeof(v));
         break;
+    }
     case EVENTHUB_EV_SYS_OVER_TEMP:
-        ThumCam_HSM_PostEvent(MSG_OVER_TEMP, (void *)(intptr_t)event->arg1);
+    {
+        int v = (int)event->arg1;
+        (void)ThumCam_HSM_PostEvent(MSG_OVER_TEMP, &v, sizeof(v));
         break;
+    }
 
     /* ---- 业务完成（MEDIA 域） ---- */
     case EVENTHUB_EV_MEDIA_PHOTO_DONE:
-        ThumCam_HSM_PostEvent(MSG_PHOTO_DONE, NULL);
+        (void)ThumCam_HSM_PostEvent(MSG_PHOTO_DONE, NULL, 0);
         break;
     case EVENTHUB_EV_MEDIA_REC_SEGMENT_DONE:
-        ThumCam_HSM_PostEvent(MSG_REC_SEGMENT_DONE, NULL);
+        (void)ThumCam_HSM_PostEvent(MSG_REC_SEGMENT_DONE, NULL, 0);
         break;
 
     default:
@@ -144,6 +196,9 @@ int hsm_event_init(void)
         EVENTHUB_EV_USH_PB_NEXT,
         EVENTHUB_EV_USH_PB_DELETE,
         EVENTHUB_EV_USH_USB_MODE_SELECT,
+        EVENTHUB_EV_USH_WIFI_SWITCH,
+        EVENTHUB_EV_USH_FORMAT_SD,
+        EVENTHUB_EV_USH_FACTORY_RESET,
         EVENTHUB_EV_USH_CFG_UPDATE,
         EVENTHUB_EV_USH_USER_ACTIVITY,
         /* 原始按键 */
@@ -173,9 +228,8 @@ int hsm_event_init(void)
         ret = eventhub_subscribe(g_bridge_sub, sub_events[i]);
         if (ret != EVENTHUB_OK)
         {
+            /* 单个订阅失败只告警不中断：毁掉整个桥会让按键/意图全部失联 */
             HSM_ERR("subscribe event 0x%08X failed: %d", sub_events[i], ret);
-            eventhub_destroy_subscriber(g_bridge_sub);
-            return -1;
         }
     }
 

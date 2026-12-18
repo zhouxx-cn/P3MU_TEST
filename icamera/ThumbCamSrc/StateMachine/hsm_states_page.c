@@ -40,13 +40,13 @@ static HSM_RET_T playback_state_func(hsm_obj_t *me, hsm_event_t *e)
 
     case MSG_PB_DELETE:
         /* TODO(业务层): 删除指定文件（param = 文件序号）并刷新列表 */
-        HSM_INFO("PLAYBACK: delete file %d", (int)(intptr_t)e->param);
+        HSM_INFO("PLAYBACK: delete file %d", hsm_int_param(e->param));
         return HSM_HANDLED();
 
     case MSG_PAGE_BACK:
         /* 返回拍摄模式（param = UI 记录的进入前拍摄模式）：拍照→拍照组待机，
              * 录像族（普通/延时/慢动作）→录像组待机 */
-        return HSM_TRAN(hsm_page_back_target((intptr_t)e->param));
+        return HSM_TRAN(hsm_page_back_target(hsm_int_param(e->param)));
 
     case MSG_SLEEP_TIMEOUT:
         /* 回放属于用户观看场景，不允许自动休眠（用户主动返回预览后才休眠） */
@@ -88,7 +88,7 @@ static HSM_RET_T setting_menu_state_func(hsm_obj_t *me, hsm_event_t *e)
     case MSG_PAGE_BACK:
         /* 返回拍摄模式（param = UI 记录的进入前拍摄模式）：拍照→拍照组待机，
              * 录像族（普通/延时/慢动作）→录像组待机 */
-        return HSM_TRAN(hsm_page_back_target((intptr_t)e->param));
+        return HSM_TRAN(hsm_page_back_target(hsm_int_param(e->param)));
 
     case MSG_SAVER_TIMEOUT:
         /* 屏保是 screen_off 信号不是状态：上浮 WORKING 统一息屏，菜单保留现场 */

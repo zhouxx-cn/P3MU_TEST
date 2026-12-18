@@ -65,7 +65,11 @@ typedef enum
     UI_BIZ_EIS,         /**< value: 0 关/1 开（防抖） */
     UI_BIZ_TIME,        /**< value: Unix 时间戳(秒) */
     UI_BIZ_HSM_STATE,   /**< value: ui_hsm_state_t（来自 SYS_STATE_CHANGED 回执） */
-    UI_BIZ_CFG,         /**< value: EVENTHUB_CFG_ID_*；aux: 新值 */
+    UI_BIZ_CFG,         /**< value: CFG_ID_*；aux: 生效状态（param_apply 回执
+                              arg2：0 已生效 / 1 下次录像生效 / 2 拒绝），当前值经
+                              ThumCam_HSM_GetConfig 读取 */
+    UI_BIZ_FORMAT_DONE, /**< value: 0 成功/负失败码（来自 SYS_FORMAT_DONE） */
+    UI_BIZ_FACTORY_DONE,/**< value: 0 成功/负失败码（来自 SYS_FACTORY_DONE） */
     UI_BIZ_OP_REJECT,   /**< value: 被拒绝的 USH 事件 ID（来自 SYS_OP_REJECTED） */
 } ui_biz_type_t;
 

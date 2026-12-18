@@ -30,9 +30,10 @@
 #include <string.h>
 
 #include "rec_ctrl.h"
-#include "filemng_ctrl.h" /* filemng_ctrl_gen_rec_name：DTCF 命名 + 修复登记 */
+#include "filemng_ctrl.h" /* filemng_ctrl_gen_rec_name / filemng_ctrl_loop_del_cb */
 #include "ss_recordmng.h" /* SDK：SS_RECMNG_* / OT_RECMNG_TaskAttr */
 #include "xrs_video.h"    /* Xrs_Video_GetEncParam：编码参数真值 */
+#include "param_apply.h"  /* 分段/循环/预录参数化：读 Param（权威源 Edvr.cfg） */
 #include "LogManager.h"
 
 /* 本地日志归 REC 模块位 */
@@ -52,6 +53,11 @@
 
 static int s_inited;             /* 0 未初始化 / 1 已初始化 */
 static td_handle s_taskHdl;      /* 运行中任务句柄，OT_INVALID_HANDLE 表示无任务 */
+
+bool rec_ctrl_is_recording(void)
+{
+    return s_inited && (s_taskHdl != OT_INVALID_HANDLE);
+}
 
 /* ============================ MediaOps 实现 ============================ */
 
@@ -277,33 +283,55 @@ int rec_task_start(void)
     OT_RECMNG_TaskAttr attr;
     (void)memset(&attr, 0, sizeof(attr));
     attr.recType = OT_REC_TYPE_NORMAL;
-    attr.splitAttr.enSplitType = OT_REC_SPLIT_TYPE_NONE; /* 首期不分片，业务接入后按需开启 */
-    attr.splitAttr.maxFileSizeGB = 0;
-    attr.fileCnt = 1;
 
-    OT_RECMNG_FileAttr *file = &attr.fileAttr[0];
-    file->bufCfg[0].bufType = OT_RECMNG_BUF_TYPE_OS; /* 无 MMZ 依赖，OS 堆缓冲 */
-    file->dataSrc.vencCnt = 1;
-    file->dataSrc.vencHdl[0] = REC_CTRL_VENC_HDL;
-    file->dataSrc.bufferTimeMsec[0] = REC_CTRL_BUFFER_TIME_MS;
-    file->dataSrc.aencCnt = 1;      /* G711U 音轨（调试期；回退 AAC 时仅改本属性+getAudioInfoCb） */
-    file->dataSrc.aencHdl[0] = REC_CTRL_AENC_HDL;
-    file->dataSrc.privDataCnt = 0;
-    file->dataSrc.embeddedThmHdl = OT_INVALID_HANDLE;
-    file->playFps = -1;                 /* 用编码帧率 */
-    file->muxerCfg.muxerType = OT_RECMNG_MUXER_MP4;
-    /* 阶段 3 开启断电修复：repairUnit 取合法下限 10MB（范围 [10M,500M]），
-     * 每写 10MB 产出一份修复索引，配合 filemng 上电 SS_MP4_RepairFile；
-     * 写放大代价 = 每 10MB 一次索引刷盘，4Mbps 码流约 20s 一次，可接受 */
-    file->muxerCfg.muxerCfg.mp4Cfg.repairUnit = (10 * 1024 * 1024);
-    file->muxerCfg.preAllocUnit = 0;
-    file->muxerCfg.vbufSize = REC_CTRL_VBUF_SIZE;
+    /* 分段/循环/预录参数化：读 Param（权威源 Edvr.cfg），本次 recstart 冻结 */
+    int split_sec = param_apply_get_int(CFG_ID_REC_SPLIT);
+    attr.splitAttr.enSplitType = (split_sec > 0) ? OT_REC_SPLIT_TYPE_TIME : OT_REC_SPLIT_TYPE_NONE;
+    attr.splitAttr.u32SplitTimeLenSec = (td_u32)split_sec;
+    attr.splitAttr.maxFileSizeGB = 0;
+
+    /* 循环窗口与任务文件数一致（recordmng 校验 fileCnt∈[1,4]、queueSize∈[1,10]、fileIdx<fileCnt） */
+    int loop_en = param_apply_get_int(CFG_ID_LOOP_RECORD);
+    attr.fileCnt = loop_en ? OT_RECMNG_TASK_MAX_FILE_CNT : 1;
+
+    unsigned fi;
+    for (fi = 0; fi < attr.fileCnt; fi++)
+    {
+        OT_RECMNG_FileAttr *file = &attr.fileAttr[fi];
+        file->bufCfg[0].bufType = OT_RECMNG_BUF_TYPE_OS; /* 无 MMZ 依赖，OS 堆缓冲 */
+        file->dataSrc.vencCnt = 1;
+        file->dataSrc.vencHdl[0] = REC_CTRL_VENC_HDL;
+        file->dataSrc.bufferTimeMsec[0] = REC_CTRL_BUFFER_TIME_MS;
+        file->dataSrc.aencCnt = 1;      /* G711U 音轨（调试期；回退 AAC 时仅改本属性+getAudioInfoCb） */
+        file->dataSrc.aencHdl[0] = REC_CTRL_AENC_HDL;
+        file->dataSrc.privDataCnt = 0;
+        file->dataSrc.embeddedThmHdl = OT_INVALID_HANDLE;
+        file->playFps = -1;                 /* 用编码帧率 */
+        file->muxerCfg.muxerType = OT_RECMNG_MUXER_MP4;
+        /* 阶段 3 开启断电修复：repairUnit 取合法下限 10MB（范围 [10M,500M]），
+         * 每写 10MB 产出一份修复索引，配合 filemng 上电 SS_MP4_RepairFile；
+         * 写放大代价 = 每 10MB 一次索引刷盘，4Mbps 码流约 20s 一次，可接受 */
+        file->muxerCfg.muxerCfg.mp4Cfg.repairUnit = (10 * 1024 * 1024);
+        file->muxerCfg.preAllocUnit = 0;
+        file->muxerCfg.vbufSize = REC_CTRL_VBUF_SIZE;
+    }
 
     attr.getFilename.getFilenameCb = rec_get_filename_cb;
     attr.getFilename.privData = NULL;
     attr.thmType = OT_RECMNG_THM_TYPE_NONE; /* 缩略图由拍照通道独立生成 */
-    attr.loopAttr.isLoop = TD_FALSE;
-    attr.preRecTimeSec = 0;                 /* 预录由 CircleQueue IDR_BEFORE_OFFSET 策略承接，暂不启用 */
+
+    attr.loopAttr.isLoop = loop_en ? TD_TRUE : TD_FALSE;
+    if (attr.loopAttr.isLoop)
+    {
+        attr.loopAttr.queueSize = attr.fileCnt;
+        attr.loopAttr.fileIdx = 0;
+        attr.loopAttr.delFileCb = (OT_RECMNG_DelFileCb)filemng_ctrl_loop_del_cb; /* 覆盖删旧文件 */
+    }
+
+    /* 预录缓冲由 CircleQueue IDR_BEFORE_OFFSET 策略承接 */
+    attr.preRecTimeSec = param_apply_get_int(CFG_ID_REC_PRE_ENABLE)
+                             ? (td_u32)param_apply_get_int(CFG_ID_REC_PRE_SEC)
+                             : 0;
 
     td_s32 ret = SS_RECMNG_CreateTask(&attr, &s_taskHdl);
     if (ret != TD_SUCCESS)

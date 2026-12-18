@@ -64,6 +64,7 @@ static const char *ui_str_en[] = {
     "Mode",                                       /* UI_STR_HINT_SWITCH */
     "Back",                                       /* UI_STR_BACK */
     "Slow Motion",                                /* UI_STR_SLOW */
+    "Setting failed",                              /* UI_STR_CFG_FAIL */
 };
 
 /* ------------------- 简体中文 ------------------- */
@@ -120,6 +121,7 @@ static const char *ui_str_zh_cn[] = {
     "切模式",
     "返回",
     "慢动作",
+    "设置失败",
 };
 
 /* ------------------- 繁體中文 ------------------- */
@@ -176,6 +178,7 @@ static const char *ui_str_zh_tw[] = {
     "切模式",
     "返回",
     "慢動作",
+    "設定失敗",
 };
 
 /* ------------------- 日本語 ------------------- */
@@ -232,6 +235,7 @@ static const char *ui_str_ja[] = {
     "切替",
     "戻る",
     "スローモーション",
+    "設定に失敗しました",
 };
 
 /* ------------------- Русский ------------------- */
@@ -288,6 +292,7 @@ static const char *ui_str_ru[] = {
     "Режим",
     "Назад",
     "Замедление",
+    "Ошибка настройки",
 };
 
 /* ------------------- ไทย ------------------- */
@@ -344,6 +349,7 @@ static const char *ui_str_th[] = {
     "เปลี่ยนโหมด",
     "ย้อนกลับ",
     "สโลว์โมชั่น",
+    "การตั้งค่าล้มเหลว",
 };
 
 /* ------------------- Tiếng Việt ------------------- */
@@ -400,6 +406,7 @@ static const char *ui_str_vi[] = {
     "Chế độ",
     "Quay lại",
     "Chuyển động chậm",
+    "Cài đặt thất bại",
 };
 
 /* ------------------- Deutsch ------------------- */
@@ -456,6 +463,7 @@ static const char *ui_str_de[] = {
     "Modus",
     "Menü",
     "Zeitlupe",
+    "Einstellung fehlgeschlagen",
 };
 
 /* ------------------- Français ------------------- */
@@ -512,6 +520,7 @@ static const char *ui_str_fr[] = {
     "Mode",
     "Retour",
     "Ralenti",
+    "Échec du réglage",
 };
 
 /* ------------------- Italiano ------------------- */
@@ -568,6 +577,7 @@ static const char *ui_str_it[] = {
     "Modalità",
     "Indietro",
     "Slow motion",
+    "Impostazione non riuscita",
 };
 
 /* ------------------- Português ------------------- */
@@ -624,6 +634,7 @@ static const char *ui_str_pt[] = {
     "Modo",
     "Voltar",
     "Câmera lenta",
+    "Falha na configuração",
 };
 
 /* 各语言表指针（下标 = ui_lang_id_t） */

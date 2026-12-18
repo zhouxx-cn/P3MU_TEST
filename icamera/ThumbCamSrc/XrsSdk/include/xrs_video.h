@@ -48,15 +48,6 @@ int32_t Xrs_Video_StopEncode(void);
 int32_t Xrs_Video_SetEncodeCodec(XRS_VIDEO_CODEC_E eCodec);
 
 /**
- * @brief 设置主码流分辨率
- * @param wWidth 宽（像素）
- * @param hHeight 高（像素）
- * @return XRS_OK 成功，其他为错误码
- * @note  默认 2304x1296；需在 Xrs_Video_StartEncode 之前调用。
- */
-int32_t Xrs_Video_SetResolution(uint32_t wWidth, uint32_t hHeight);
-
-/**
  * @brief 设置主码流码率
  * @param kbps 码率（kbps）
  * @return XRS_OK 成功，其他为错误码
@@ -111,6 +102,24 @@ typedef struct
  *        「参数设置须在 StartEncode 前、录像启动前完成」的调用时序保证。
  */
 int32_t Xrs_Video_GetEncParam(XRS_VIDEO_ENC_PARAM_S *pstParam);
+
+/* 分辨率档位（Edvr.cfg [VIDEO] ResGear 唯一事实源，映射表在本模块；帧率独立配置） */
+#define XRS_VIDEO_GEAR_MAX (2) /* 档位上标（含）：0=1296P 1=1920P 2=720P */
+
+/**
+ * @brief 按档位设置主码流分辨率（查表展开，帧率不联动）
+ * @param s32Gear 档位 0..XRS_VIDEO_GEAR_MAX
+ * @return XRS_OK 成功，其他为错误码
+ */
+int32_t Xrs_Video_SetResolutionGear(int32_t s32Gear);
+
+/**
+ * @brief 查询档位分辨率（配置加载时展开 W/H 用，不依赖模块 init）
+ * @param s32Gear 档位 0..XRS_VIDEO_GEAR_MAX
+ * @param pu32Width/pu32Height 输出，可为 NULL
+ * @return XRS_OK 成功，XRS_ERR_PARAM 档位非法
+ */
+int32_t Xrs_Video_GetGearAttr(int32_t s32Gear, uint32_t *pu32Width, uint32_t *pu32Height);
 
 #ifdef __cplusplus
 }

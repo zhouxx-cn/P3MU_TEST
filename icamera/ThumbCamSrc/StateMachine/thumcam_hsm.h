@@ -67,8 +67,10 @@ typedef enum
     MSG_PB_NEXT,                       /* 回放下一个文件 */
     MSG_PB_DELETE,                     /* 回放删除文件（param = 文件序号） */
     MSG_USB_MODE_SELECT,               /* USB 模式选择（param = thumcam_usb_mode_e 值） */
-    MSG_CFG_UPDATE,                    /* 配置更新（param = (cfg_id << 16) | value，
-                                          cfg_id 见 eventhub_events.h 的 EVENTHUB_CFG_*） */
+    MSG_CFG_UPDATE,                    /* 配置更新（param = cfg_msg_t 值拷贝，见 SystemCtrl/param_apply.h） */
+    MSG_WIFI_SWITCH,                   /* WiFi 开关（param = int 值拷贝 0/1；不走配置，即时生效） */
+    MSG_FORMAT_SD,                     /* 格式化 SD 卡（慢任务线程执行，完成发 SYS_FORMAT_DONE） */
+    MSG_FACTORY_RESET,                 /* 恢复出厂（慢任务线程执行，完成发 SYS_FACTORY_DONE） */
     MSG_USER_ACTIVITY,                 /* 用户活动：重置计时器；屏保/休眠态作为唤醒源 */
 
     /* ---- 原始电源键（input_key_ctrl → eventhub KEY 域 → hsm_event.c；
@@ -179,15 +181,20 @@ int ThumCam_HSM_Start(void);
  */
 void ThumCam_HSM_Stop(void);
 
+/* 消息负载上限（字节）：队列节点值拷贝存储；cfg_msg_t（128B）恰好装满，
+ * 字符串/多字段参数一律走定长结构体值拷贝，禁止传裸指针 */
+#define HSM_MSG_PAYLOAD_MAX 128
+
 /**
- * @brief  投递事件到状态机（线程安全，任意线程可调用）
- * @param  sig   thumcam_msg_e 中的消息 ID
- * @param  param 事件参数指针。注意生命周期：param 指向的内存在事件被处理前
- *         必须保持有效；传值场景请转换为指针，如 (void *)(intptr_t)mode。
- *         队列满时丢弃事件并返回错误。
- * @return 0 成功，-1 队列满或未启动
+ * @brief  投递事件到 HSM 队列（任意线程可调用，内部互斥）
+ * @param  sig      事件信号（thumcam_msg_e）
+ * @param  payload  消息体（值拷贝入队，调用返回后即可释放）；无负载传 NULL
+ * @param  len      负载字节数，0 表示无负载（len > HSM_MSG_PAYLOAD_MAX 拒绝）
+ * @return 0 成功；-1 失败（未启动/队列满/len 超限/参数非法，均已打日志）
+ * @note   e->param 仅在状态函数本次派发期间有效，禁止保存指针；
+ *         要留存必须当场拷贝（值拷贝语义，修复原 (cfg_id<<16)|value 16 位截断）
  */
-int ThumCam_HSM_PostEvent(int sig, void *param);
+int ThumCam_HSM_PostEvent(int sig, const void *payload, uint16_t len);
 
 /**
  * @brief  用户活动通知（重置屏保/休眠/自动关机计时器）。
@@ -227,7 +234,7 @@ void ThumCam_HSM_RegisterStateChangeCb(thumcam_state_change_cb cb);
 
 /**
  * @brief  读取配置项当前值（线程安全；配置由 MSG_CFG_UPDATE 驱动，
- *         cfg_id 见 eventhub_events.h 的 EVENTHUB_CFG_*）
+ *         cfg_id 见 SystemCtrl/param_apply.h 的 CFG_ID_*）
  * @return 配置值；cfg_id 越界返回 0
  */
 int ThumCam_HSM_GetConfig(int cfg_id);

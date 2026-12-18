@@ -20,6 +20,8 @@
 #ifndef __REC_CTRL_H__
 #define __REC_CTRL_H__
 
+#include <stdbool.h>
+
 #ifdef __cplusplus
 extern "C"
 {
@@ -49,6 +51,13 @@ int rec_task_start(void);
  *         回调中直接调用；拔卡等异常场景由 SDK 事件侧另行处理
  */
 int rec_task_stop(void);
+
+/**
+ * @brief  查询当前是否有运行中的录像任务（线程安全；只读快照）
+ * @return true 录像中 / false 空闲或未初始化
+ * @note   供 param_apply 做 C 类参数"录像中拒绝"判断
+ */
+bool rec_ctrl_is_recording(void);
 
 #ifdef __cplusplus
 }
